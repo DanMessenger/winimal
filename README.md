@@ -11,7 +11,8 @@ is required. Windows PowerShell 5.1 (64-bit) is the recommended host;
 PowerShell 7 is supported by design for registry and audit operations.
 Appx and optional-feature operations require Windows PowerShell 5.1.
 
-**Not yet validated on Windows.** Review the source, back up the machine,
+**Experimental.** Automated tests cover isolated registry operations. The
+profiles still need Windows 11 acceptance testing. Review the source, back up the machine,
 and follow [the validation checklist](Docs/VALIDATION.md) before applying.
 
 ## Quick start
@@ -51,8 +52,8 @@ review and security policy rather than disabling execution-policy checks.
 
 | Profile | Scope | Registry settings | App removal candidates |
 | --- | --- | ---: | ---: |
-| Conservative | Small, low-impact baseline | 5 | 0 |
-| Balanced (default) | Consumer suggestions, privacy, UI, long paths, background capture | 14 | 3 |
+| Conservative (alpha default) | Small, low-impact baseline | 5 | 0 |
+| Balanced | Consumer suggestions, privacy, UI, long paths, background capture | 14 | 3 |
 | Minimal | Balanced plus stronger gaming and visual preferences | 19 | 8 |
 | Custom | Explicit selections or edit Profiles/Custom.psd1 | 2 default | 0 default |
 
@@ -190,17 +191,16 @@ only for development and validation:
 
 ```powershell
 Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser
-Install-Module PSScriptAnalyzer -Scope CurrentUser
-Import-Module Pester -RequiredVersion 5.7.1
-Invoke-Pester -Path .\Tests -Output Detailed
-Invoke-ScriptAnalyzer -Path . -Recurse -Settings .\PSScriptAnalyzerSettings.psd1
+Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser
+.\.github\validate.ps1
 ```
 
 Tests include catalogue/profile invariants, source parsing, ShouldProcess
 gates, audit comparisons and disposable HKCU registry apply/rollback tests.
-The CI workflow targets Windows PowerShell 5.1 and PowerShell 7. Neither
-the test suite nor CI has been executed in the Linux build environment.
-See [validation](Docs/VALIDATION.md), [attribution](Docs/ATTRIBUTION.md),
+The [CI workflow](https://github.com/DanMessenger/winimal/actions/workflows/test.yml) runs the same checks
+under Windows PowerShell 5.1 and PowerShell 7 on Windows runners.
+See the [roadmap and review](Docs/ROADMAP.md),
+[validation](Docs/VALIDATION.md), [attribution](Docs/ATTRIBUTION.md),
 and the MIT licence.
 
 ## Layout

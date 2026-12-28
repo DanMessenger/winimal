@@ -1,9 +1,11 @@
 # Validation and acceptance checklist
 
-Experimental v0.2.1. The build environment is Linux and has no PowerShell
-runtime or Windows components. No PowerShell parser, Pester, PSScriptAnalyzer
-or Windows functional tests were executed here. The included test suite and
-CI workflow are intended to be run on Windows; no test passes are claimed.
+The [first successful CI run](https://github.com/DanMessenger/winimal/actions/runs/52367397251)
+ran Pester and PSScriptAnalyzer on both shells after the baseline registry fix.
+The registry tests use disposable HKCU keys. Hosted runners do not establish
+Windows 11 client compatibility or prove that Windows honours a preference.
+Keep real profile changes, package removal and DISM testing in disposable
+Windows 11 environments until the following checks pass.
 
 ## Before a daily-driver deployment
 
