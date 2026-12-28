@@ -1,0 +1,6 @@
+@{
+    Tweaks = @(
+        'ShowExtensions'
+        'DisableAdvertisingId'
+    )
+}

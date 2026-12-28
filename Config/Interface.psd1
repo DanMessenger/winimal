@@ -1,0 +1,11 @@
+@{
+    Tweaks = @(
+        @{ Id='ShowExtensions'; Type='Registry'; Module='Optimise'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name='HideFileExt'; Value=0; Kind='DWord'; Level='Conservative'; Description='Show file extensions'; Note='Best-effort local preference; Windows build or policy may override it.'; MinBuild=22000 }
+        @{ Id='ShowHidden'; Type='Registry'; Module='Optimise'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name='Hidden'; Value=1; Kind='DWord'; Level='Custom'; Description='Show hidden files'; Note='Intentional visual preference; does not show protected system files.'; MinBuild=22000 }
+        @{ Id='DisableShake'; Type='Registry'; Module='Optimise'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name='DisallowShaking'; Value=1; Kind='DWord'; Level='Balanced'; Description='Disable shake-to-minimise'; Note='Best-effort local preference; Windows build or policy may override it.'; MinBuild=22000 }
+        @{ Id='HideTaskView'; Type='Registry'; Module='Optimise'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name='ShowTaskViewButton'; Value=0; Kind='DWord'; Level='Custom'; Description='Hide Task View button'; Note='Virtual desktops remain available via keyboard.'; MinBuild=22000 }
+        @{ Id='DisableTransparency'; Type='Registry'; Module='Optimise'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'; Name='EnableTransparency'; Value=0; Kind='DWord'; Level='Balanced'; Description='Disable transparency effects'; Note='Appearance change; performance benefit not measured.'; MinBuild=22000 }
+        @{ Id='DisableTaskbarAnimations'; Type='Registry'; Module='Optimise'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name='TaskbarAnimations'; Value=0; Kind='DWord'; Level='Minimal'; Description='Disable taskbar animations'; Note='Best-effort local preference; Windows build or policy may override it.'; MinBuild=22000 }
+        @{ Id='DisableWindowAnimations'; Type='Registry'; Module='Optimise'; Path='HKCU:\Control Panel\Desktop\WindowMetrics'; Name='MinAnimate'; Value='0'; Kind='String'; Level='Minimal'; Description='Disable minimise/maximise animation'; Note='Sign out and back in; not a global accessibility override.'; MinBuild=22000 }
+    )
+}

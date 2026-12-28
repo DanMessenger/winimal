@@ -1,0 +1,21 @@
+@{
+    Tweaks = @(
+        'HideWidgets'
+        'DisableWelcome'
+        'DisableTips'
+        'DisableSettingsSuggestions'
+        'DisableStartRecommendations'
+        'DisableSilentAppSuggestions'
+        'DisableAdvertisingId'
+        'DisableTailoredExperiences'
+        'DisableAppLaunchTracking'
+        'DisableBackgroundCapture'
+        'ShowExtensions'
+        'DisableShake'
+        'DisableTransparency'
+        'LongPaths'
+        'RemoveSolitaire'
+        'RemoveBingNews'
+        'RemoveClipchamp'
+    )
+}
