@@ -19,7 +19,8 @@ Windows 11 environments until the following checks pass.
    was created and that the registry is unchanged.
 6. Apply Conservative, record its ID, inspect the target values and rerun.
    Preview rollback then restore. Check that original types/values return.
-7. Apply Balanced and validate each change after signing out/in.
+7. Apply Balanced separately in User and Machine scope. Keep the two run IDs
+   separate and validate each change after signing out/in.
 8. Test selected app removals separately in Windows PowerShell 5.1, after
    confirming app data is disposable. Verify Store reinstall if needed.
 9. Test the two optional features separately only when unused. Check
@@ -37,3 +38,28 @@ The physical memory metric is used visible memory, not the sum of process
 working sets (which may double-count shared memory). Startup inventory is
 Win32_StartupCommand, not a complete list of every autostart mechanism.
 Missing metrics are reported as unavailable rather than zero.
+
+## Privilege and recovery acceptance
+
+Use only disposable Windows 11 snapshots. Keep a trusted, administrator-owned
+copy of the toolkit and record which account ran each step.
+
+1. Check that standard User apply and rollback work without elevation. Repeat
+   in an elevated console and expect refusal. Confirm elevated snapshot saving
+   and mixed-scope explicit IDs are rejected.
+2. From a standard account, verify that Machine apply and rollback are denied.
+   In an administrator console exercise LongPaths separately. Verify the
+   machine journal root, child directories, lock, logs and records deny
+   standard-user writes. Repeat with a pre-existing user-owned root and a
+   junction in its place. Expect refusal before any registry mutation.
+3. Apply in 5.1 and roll back in 7, then switch hosts. Confirm the original
+   value, kind and presence. Repeat with changed credentials, stale manifests
+   and a deliberately modified registry value. Confirm no unrelated change
+   is overwritten.
+4. Terminate the test process after the numbered intent, after the registry
+   write but before completion, and between rollback markers. Verify the OS
+   releases the lock and automatic recovery refuses ambiguous records. Revert
+   the VM snapshot between trials. Never delete markers to force recovery.
+5. Run two writers in one scope and confirm only one enters the change phase.
+   A second scope uses independent storage. Check that previews create no
+   files and a repeated successful rollback leaves the journal unchanged.

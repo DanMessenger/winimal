@@ -20,20 +20,17 @@ Parameter binding now rejects them and blank rollback or comparison paths.
 
 ## P0 · Before recommending any profile
 
-1. **Protect elevated operations.** Setup requires elevation even for HKCU.
-   Core trusts user-writable run files under LocalAppData. Machine, SID and
-   target checks constrain replay but do not authenticate the original value.
-   Separate user operations from privileged operations. Restrict machine
-   journals to administrators, reject reparse points and validate record
-   shapes, types and ranges before restoring. Test malformed records, foreign
-   accounts, altered targets and stale or missing manifests. Never restore
-   from an untrusted journal.
-2. **Close recovery gaps.** A numbered intent can survive a failed write.
-   If another program later sets the desired value, rollback may mistake it
-   for a successful apply. Record verified completion separately, flag
-   ambiguous runs for manual review and lock concurrent writers. Test process
-   interruption before and after the write, repeated rollback, raw expandable
-   strings, date-like strings and large QWORD values in both shells.
+1. **Protect elevated operations.** User and Machine scopes now use separate
+   privileges and journal roots. Machine access checks cover ACLs, reparse
+   points, the trusted LongPaths target and original DWORD values. Confirm
+   these checks with real split-token accounts on disposable Windows clients.
+   Keep elevated code and configuration in a trusted location.
+2. **Close recovery gaps.** Schema 2 adds a scope lock, flushed intent,
+   completion checksum, rollback markers and full journal preflight. Pester
+   simulates failed writes and interrupted recovery. Run the remaining
+   [client recovery checks](VALIDATION.md) with process termination and
+   cross-shell restoration. The checksum detects corruption only. A writer
+   with permission to replace the entire journal can also replace its markers.
 3. **Validate the execution plan.** Setup checks duplicate IDs and targets,
    but lacks a complete schema check. Validate module/type combinations,
    allowed registry paths and names, build ranges, profile membership and

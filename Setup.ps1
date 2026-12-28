@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding(SupportsShouldProcess)]
 param(
+    [ValidateSet('User','Machine')][string]$Scope='User',
     [ValidateSet('Debloat','Optimise','All')][string]$Module='All',
     [ValidateSet('Conservative','Balanced','Minimal','Custom')][Alias('Profile')][string]$ProfileName='Conservative',
     [ValidateNotNullOrEmpty()][string[]]$Tweaks,
@@ -26,9 +27,6 @@ if ($Rollback -and ($Apply -or $Audit -or $Compare -or $SaveAudit -or $ListTweak
 if ($Tweaks -and $PSBoundParameters.ContainsKey('ProfileName') -and $ProfileName -ne 'Custom') { throw '-Tweaks requires -Profile Custom (or omit -Profile).' }
 if ($Tweaks) { $ProfileName='Custom' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = New-Object Security.Principal.WindowsPrincipal($identity)
-$isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$stateRoot = Join-Path $env:LOCALAPPDATA 'Winimal\Runs'
 $auditRoot = Join-Path $env:LOCALAPPDATA 'Winimal\Audits'
 foreach ($name in @('Core','Debloat','Optimise','Audit')) {
     Import-Module (Join-Path $PSScriptRoot "Modules/$name/$name.psm1") -ErrorAction Stop
@@ -60,19 +58,23 @@ function Get-SelectedTweak {
 
 function Invoke-WinimalSelection {
     param([string]$Selection,[string]$SelectedProfile,[string]$Mode,[bool]$Preview,[string[]]$ExplicitIds,[bool]$Apps,[bool]$Features)
-    if ($Mode -eq 'Apply' -and -not $Preview -and -not $isAdmin) {
-        throw 'Open 64-bit PowerShell as Administrator using the SAME Windows account.'
-    }
-    $selected = @(Get-SelectedTweak $SelectedProfile $Selection $ExplicitIds)
+    $selected = @(foreach ($item in Get-SelectedTweak $SelectedProfile $Selection $ExplicitIds) {
+        if ((Get-WinimalScope $item) -eq $Scope) { $item }
+        elseif ($ExplicitIds) { throw "$($item.Id) requires -Scope $(Get-WinimalScope $item). Split selections by scope." }
+        else { Write-Warning "$($item.Id) skipped. Requires -Scope $(Get-WinimalScope $item)." }
+    })
     if (-not $selected.Count) { throw 'No tweaks match the selected profile/module.' }
-    $context = New-WinimalContext -Mode $Mode -StateRoot $stateRoot
-    Write-WinimalLog $context "Winimal v0.2.1 | $Selection | $SelectedProfile | $Mode | Preview=$Preview | Account=$($identity.Name)"
+    $context = New-WinimalContext -Mode $Mode -Scope $Scope
+    $context.HoldLock = $true
+    if ($Mode -eq 'Apply' -and -not $Preview) { Assert-WinimalScope $context }
+    Write-WinimalLog $context "Winimal v0.2.1 | $Scope | $Selection | $SelectedProfile | $Mode | Preview=$Preview | Account=$($identity.Name)"
     try {
         $debloat = @($selected | Where-Object { $_.Module -eq 'Debloat' })
         $optimise = @($selected | Where-Object { $_.Module -eq 'Optimise' })
         if ($debloat.Count) { Invoke-WinimalDebloat -Context $context -Tweaks $debloat -RemoveApps:$Apps -DisableFeatures:$Features -WhatIf:$Preview -Confirm:$false }
         if ($optimise.Count) { Invoke-WinimalOptimise -Context $context -Tweaks $optimise -WhatIf:$Preview -Confirm:$false }
     } catch { Write-WinimalLog $context $_.Exception.Message ERROR }
+    finally { if ($context.SessionLock) { $context.SessionLock.Dispose() } }
     Write-WinimalLog $context "Finished. Errors=$($context.Errors); pending feature restart=$($context.Reboot). Sign out/in if shell settings need refresh."
     if ($context.RunPath) { Write-Host "Rollback identifier: $($context.RunId)" }
     return ($context.Errors -eq 0)
@@ -80,8 +82,7 @@ function Invoke-WinimalSelection {
 
 function Invoke-WinimalRestore {
     param([string]$Id,[bool]$Preview)
-    if (-not $Preview -and -not $isAdmin) { throw 'Administrator rights required under the same Windows account.' }
-    $context = New-WinimalContext -Mode Rollback -StateRoot $stateRoot
+    $context = New-WinimalContext -Mode Rollback -Scope $Scope
     Restore-WinimalRun -Context $context -RunId $Id -AllowedTweaks $registry -WhatIf:$Preview -Confirm:$false
     Write-WinimalLog $context "Rollback finished. Errors=$($context.Errors)"
     return ($context.Errors -eq 0)
@@ -100,6 +101,7 @@ function Invoke-WinimalAuditReport {
         $filename = '{0}-{1}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss'),[guid]::NewGuid().ToString('N')
         $destination = Join-Path $auditRoot $filename
         if ($PSCmdlet.ShouldProcess($destination,'Save private audit snapshot')) {
+            if (Test-WinimalAdmin) { throw 'Save audit snapshots from a standard console.' }
             New-Item -Path $auditRoot -ItemType Directory -Force -ErrorAction Stop | Out-Null
             $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $destination -Encoding UTF8 -ErrorAction Stop
             Write-Host "Audit snapshot: $destination"
@@ -130,19 +132,21 @@ if (-not $interactive) {
 
 while ($true) {
     Write-Host ''
-    Write-Host 'Winimal v0.2.1' -ForegroundColor Cyan
+    Write-Host "Winimal v0.2.1 | Scope $Scope" -ForegroundColor Cyan
     Write-Host '[1] Debloat  [2] Optimise  [3] All  [4] Audit'
-    Write-Host '[5] Save audit  [6] Rollback  [7] List tweaks  [0] Exit'
+    Write-Host '[5] Save audit  [6] Rollback  [7] List tweaks  [8] Switch scope  [0] Exit'
     $choice = Read-Host 'Select'
     if ($choice -eq '0') { break }
     try {
+        if ($choice -eq '8') {
+            $Scope = if ($Scope -eq 'User') { 'Machine' } else { 'User' }
+            continue
+        }
         if ($choice -eq '4') { Invoke-WinimalAuditReport; continue }
         if ($choice -eq '5') { Invoke-WinimalAuditReport -Save; continue }
         if ($choice -eq '7') { $catalogue | ForEach-Object { [pscustomobject]$_ } | Sort-Object Module,Level,Id | Select-Object Id,Module,Type,Level,Description,Note | Format-Table -Wrap -AutoSize | Out-Host; continue }
         if ($choice -eq '6') {
-            if (Test-Path -LiteralPath $stateRoot) {
-                Get-ChildItem -LiteralPath $stateRoot -Directory | Sort-Object Name -Descending | Select-Object -ExpandProperty Name | Write-Host
-            }
+            Get-WinimalRunId (New-WinimalContext Rollback -Scope $Scope) | Write-Host
             $id = Read-Host 'Run identifier (blank to cancel)'
             if (-not $id) { continue }
             if ((Invoke-WinimalRestore $id $true) -and (Read-Host 'Type RESTORE to apply') -ceq 'RESTORE') { $null = Invoke-WinimalRestore $id $false }
@@ -155,8 +159,8 @@ while ($true) {
         if ($p -notin @('Conservative','Balanced','Minimal','Custom')) { Write-Warning 'Unknown profile.'; continue }
         $apps = $false; $features = $false
         if ($selection -ne 'Optimise') {
-            $apps = (Read-Host 'Current-user app removal can delete data; type REMOVE to opt in') -ceq 'REMOVE'
-            if ($p -eq 'Custom') { $features = (Read-Host 'Feature disable may break workflows; type DISABLE to opt in') -ceq 'DISABLE' }
+            if ($Scope -eq 'User') { $apps = (Read-Host 'Current-user app removal can delete data; type REMOVE to opt in') -ceq 'REMOVE' }
+            if ($Scope -eq 'Machine' -and $p -eq 'Custom') { $features = (Read-Host 'Feature disable may break workflows; type DISABLE to opt in') -ceq 'DISABLE' }
         }
         if ((Invoke-WinimalSelection $selection $p Apply $true @() $apps $features) -and (Read-Host 'Type APPLY to apply previewed changes') -ceq 'APPLY') {
             $null = Invoke-WinimalSelection $selection $p Apply $false @() $apps $features

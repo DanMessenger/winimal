@@ -23,4 +23,18 @@ Describe 'Destructive operation gates' {
         Should -Invoke Initialize-WinimalJournal -ModuleName Debloat -Times 0 -Exactly
         Should -Invoke Write-WinimalLog -ModuleName Debloat -Times 1 -ParameterFilter {$Level -eq 'ERROR'}
     }
+    It 'rejects a listed app in Machine scope even with opt-in' {
+        $context.Scope = 'Machine'
+        $t = @{Type='App';Id='RemoveSolitaire';Name='Microsoft.MicrosoftSolitaireCollection'}
+        Invoke-WinimalDebloat -Context $context -Tweaks @($t) -RemoveApps
+        Should -Invoke Write-WinimalLog -ModuleName Debloat -Times 1 -ParameterFilter { $Level -eq 'ERROR' -and $Message -like '*User scope*' }
+        Should -Invoke Initialize-WinimalJournal -ModuleName Debloat -Times 0 -Exactly
+    }
+    It 'rejects an allowed feature in User scope even with opt-in' {
+        $context.Scope = 'User'
+        $t = @{Type='Feature';Id='DisableXps';Name='Printing-XPSServices-Features'}
+        Invoke-WinimalDebloat -Context $context -Tweaks @($t) -DisableFeatures
+        Should -Invoke Write-WinimalLog -ModuleName Debloat -Times 1 -ParameterFilter { $Level -eq 'ERROR' -and $Message -like '*Machine scope*' }
+        Should -Invoke Initialize-WinimalJournal -ModuleName Debloat -Times 0 -Exactly
+    }
 }

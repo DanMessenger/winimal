@@ -26,8 +26,7 @@ Run the read-only audit and a preview first:
 .\Setup.ps1 -Profile Conservative -WhatIf
 ```
 
-From an elevated console **under the same Windows account**, apply the
-reviewed profile:
+From a **standard, non-elevated** console, apply the reviewed user settings:
 
 ```powershell
 .\Setup.ps1 -Profile Conservative -Apply
@@ -36,6 +35,27 @@ reviewed profile:
 Launch an interactive menu with `.\Setup.ps1`. Select a module and a profile,
 review previewed changes, then type APPLY to perform them. The menu supports
 audit, snapshot saving, listing tweaks and preview-first rollback.
+Use menu option 8 to switch scope. Switching scope never elevates the process.
+
+### User and machine changes
+
+The default `-Scope User` covers HKCU preferences and current-user apps.
+User apply, rollback and snapshot saving require a standard console.
+Machine apply and rollback require an administrator console and explicit
+`-Scope Machine`. Use a reviewed copy of Winimal in a location protected
+against unprivileged edits before running any code as administrator.
+
+Profiles span both scopes. A profile run warns about entries outside the
+chosen scope and skips them. Explicit IDs in the wrong scope stop selection.
+For example, Balanced has 13 user registry settings and one machine setting.
+Preview each scope separately. Apply only after reviewing the output.
+
+```powershell
+.\Setup.ps1 -Profile Balanced -Scope User -WhatIf
+.\Setup.ps1 -Scope Machine -Tweaks LongPaths -WhatIf
+# In an administrator console on a disposable test machine
+.\Setup.ps1 -Scope Machine -Tweaks LongPaths -Apply
+```
 
 CLI selection without `-Apply` or `-WhatIf` performs a read-only registry
 configuration audit. `-WhatIf` uses PowerShell ShouldProcess and does not
@@ -74,9 +94,9 @@ is never included in Conservative/Balanced/Minimal and requires
 .\Setup.ps1 -Module Debloat -Profile Balanced -RemoveApps -Apply
 
 # Select individual tweaks (omit -Profile or specify Custom).
-.\Setup.ps1 -Tweaks LongPaths,ShowExtensions,DisableTransparency -WhatIf
+.\Setup.ps1 -Tweaks ShowExtensions,DisableTransparency -WhatIf
 .\Setup.ps1 -Profile Custom -Tweaks RemoveCopilot -RemoveApps -WhatIf
-.\Setup.ps1 -Profile Custom -Tweaks DisableXps -DisableFeatures -WhatIf
+.\Setup.ps1 -Scope Machine -Profile Custom -Tweaks DisableXps -DisableFeatures -WhatIf
 ```
 
 Removing apps is limited to an exact allowlist and the current user; no
@@ -164,25 +184,41 @@ Winimal has no network or export service and does not upload your audit.
 
 ## Journal and rollback
 
-Registry mutations save an intent file with original presence, type and
-value, plus intended value, before changing anything. Logs and backups are
-under %LOCALAPPDATA%\Winimal\Runs\<run-id>. Preserve the printed ID and the
-matching repository/configuration version. Keep all journals private and
-do not import or edit other people's journals.
+Keep the printed run ID, scope and matching catalogue together. Use the same
+computer and Windows account for rollback, including preview. User journals
+live under `%LOCALAPPDATA%\Winimal\Runs`. Machine journals live under
+`%ProgramData%\WinimalMachineRuns` with access restricted to Administrators
+and SYSTEM. Winimal refuses unexpected permissions and filesystem links.
+It never automatically replays the original schema-1 journals.
 
 ```powershell
 .\Setup.ps1 -Rollback 'ACTUAL-RUN-ID' -WhatIf
 .\Setup.ps1 -Rollback 'ACTUAL-RUN-ID'
+# For a separate machine run, use an administrator console
+.\Setup.ps1 -Scope Machine -Rollback 'MACHINE-RUN-ID' -WhatIf
+.\Setup.ps1 -Scope Machine -Rollback 'MACHINE-RUN-ID'
 ```
 
 Rollback restores scalar original registry types (DWORD, QWORD, String,
 ExpandString) and removes a previously absent named value without deleting
 its parent key. It validates the machine/account, current catalogue and
 expected applied value, refuses to overwrite drift, and processes the
-journal in reverse order. Roll back newest runs first; a different tool
-writing exactly the same applied value cannot be detected. No automatic
-redo, app/feature recovery or full system restore is provided. Do not run
-multiple apply/rollback operations concurrently.
+journal in reverse order. LongPathsEnabled accepts only an absent value or
+a DWORD of 0 or 1. Roll back newest runs first. A different tool writing
+exactly the same applied value cannot be detected.
+
+Each approved registry change flushes a numbered JSON backup before writing
+and creates a matching `.done` checksum only after reading the value back.
+Rollback creates `.undo` before restoring and `.restored` after verification.
+Completed records are never applied again while these markers are intact.
+Checksums detect corruption. Anyone with write access to the journal can
+replace them. Keep the directory private and never import someone else's run.
+
+If verification fails or a run was interrupted, preserve the entire directory.
+Compare the original, intended and current values manually before taking
+further action. Do not fabricate markers or remove incomplete files to force
+rollback. A journal is not a full backup. App data, Windows features and
+other system state have no automatic recovery.
 
 ## Development
 

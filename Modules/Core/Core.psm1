@@ -1,13 +1,18 @@
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'Scope.ps1')
+. (Join-Path $PSScriptRoot 'Journal.ps1')
 
 function New-WinimalContext {
     [CmdletBinding()]
-    param([string]$Mode, [string]$StateRoot)
+    param([ValidateSet('Apply','Audit','Rollback')][string]$Mode, [string]$StateRoot, [ValidateSet('User','Machine')][string]$Scope='User')
+    $Scope = if ($Scope -eq 'Machine') { 'Machine' } else { 'User' }
+    if ($Scope -eq 'Machine' -and $StateRoot) { throw 'Custom machine root refused.' }
+    if (-not $StateRoot) { $StateRoot = Get-WinimalRoot $Scope }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     @{
-        Mode=$Mode; StateRoot=$StateRoot; Sid=$identity.User.Value
-        Computer=$env:COMPUTERNAME; RunId=('{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N'))
-        RunPath=$null; Errors=0; Reboot=$false; Sequence=0
+        Mode=$Mode; Scope=$Scope; StateRoot=$StateRoot; Sid=$identity.User.Value
+        Computer=[Environment]::MachineName; RunId=('{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N'))
+        RunPath=$null; Errors=0; Reboot=$false; Sequence=0; HoldLock=$false; SessionLock=$null
     }
 }
 
@@ -16,20 +21,11 @@ function Write-WinimalLog {
     $line = '{0:yyyy-MM-dd HH:mm:ss} [{1}] {2}' -f (Get-Date),$Level,$Message
     Write-Host $line
     if ($Level -eq 'ERROR') { $Context.Errors++ }
-    if ($Context.RunPath) {
+    if ($Context.RunPath -and -not $WhatIfPreference -and $Context.Mode -eq 'Apply') {
+        Assert-WinimalScope $Context
+        Assert-WinimalPath $Context (Join-Path $Context.RunPath 'run.log')
         Add-Content -LiteralPath (Join-Path $Context.RunPath 'run.log') -Value $line -Encoding UTF8 -ErrorAction Stop
     }
-}
-
-function Initialize-WinimalJournal {
-    param([hashtable]$Context)
-    if ($Context.RunPath) { return }
-    $path = Join-Path $Context.StateRoot $Context.RunId
-    New-Item -ItemType Directory -Path $path -Force -ErrorAction Stop -WhatIf:$false | Out-Null
-    $Context.RunPath = $path
-    @{ Schema=1; Computer=$Context.Computer; Sid=$Context.Sid; RunId=$Context.RunId } |
-        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $path 'manifest.json') -Encoding UTF8 -ErrorAction Stop
-    Write-WinimalLog $Context "Run journal: $path"
 }
 
 function Get-WinimalRegistryState {
@@ -59,7 +55,7 @@ function Test-WinimalStateEqual {
     if ($Left.Kind -eq 'DWord' -or $Left.Kind -eq 'QWord') {
         return ([long]$Left.Value -eq [long]$Right.Value)
     }
-    return ([string]$Left.Value -ceq [string]$Right.Value)
+    return [string]::Equals([string]$Left.Value,[string]$Right.Value,[StringComparison]::Ordinal)
 }
 
 function Set-WinimalRegistryState {
@@ -100,68 +96,106 @@ function Invoke-WinimalRegistryTweak {
     param([hashtable]$Context,[hashtable]$Tweak)
     $target = "$($Tweak.Path) / $($Tweak.Name)"
     try {
+        Assert-WinimalTarget $Context $Tweak
         $before = Get-WinimalRegistryState -Path $Tweak.Path -Name $Tweak.Name
         $after = Get-WinimalDesiredState $Tweak
         if (Test-WinimalStateEqual $before $after) {
             Write-WinimalLog $Context "$($Tweak.Id): already configured"; return
         }
-        $original = if ($before.Present) { "$($before.Kind): $($before.Value)" } else { '<absent>' }
+        $original = if (-not $before.Present) { '<absent>' }
+                    elseif ($before.Kind -in 'DWord','QWord') { "$($before.Kind): $($before.Value)" }
+                    else { $before.Kind }
         Write-WinimalLog $Context "$($Tweak.Id): $original -> $($after.Kind): $($after.Value) ($($Tweak.Description))"
         if ($Context.Mode -eq 'Audit') { return }
         if (-not $PSCmdlet.ShouldProcess($target,"Set $($after.Kind) to $($after.Value)")) { return }
-        # One durable intent per mutation. A failed write stops the registry change.
-        Initialize-WinimalJournal $Context
-        $Context.Sequence++
-        $record = @{ Schema=1; Id=$Tweak.Id; Path=$Tweak.Path; Name=$Tweak.Name; Before=$before; After=$after }
-        $recordPath = Join-Path $Context.RunPath ('{0:D5}.json' -f $Context.Sequence)
-        $temp = "$recordPath.tmp"
-        $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temp -Encoding UTF8 -ErrorAction Stop
-        Move-Item -LiteralPath $temp -Destination $recordPath -ErrorAction Stop -WhatIf:$false
-        # Detect intervening changes after capturing the original.
-        if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $Tweak.Path $Tweak.Name) $before)) {
-            throw 'Registry changed during preparation; skipped.'
-        }
-        Set-WinimalRegistryState -Path $Tweak.Path -Name $Tweak.Name -State $after
-        if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $Tweak.Path $Tweak.Name) $after)) { throw 'Verification failed' }
-        Write-WinimalLog $Context "$($Tweak.Id): registry value verified"
+        if ($Context.Mode -ne 'Apply') { throw 'Expected apply mode.' }
+        Assert-WinimalOriginal $Context $before
+        $lock = Open-WinimalLock $Context -Create
+        try {
+            Initialize-WinimalJournal $Context
+            $Context.Sequence++
+            $record = [ordered]@{
+                Schema=2; RunId=$Context.RunId; Sequence=$Context.Sequence
+                Id=$Tweak.Id; Path=$Tweak.Path; Name=$Tweak.Name
+                Before=(ConvertTo-WinimalBackup $before); After=(ConvertTo-WinimalBackup $after)
+            }
+            $base = Join-Path $Context.RunPath ('{0:D5}' -f $Context.Sequence)
+            $text = $record | ConvertTo-Json -Depth 6 -Compress
+            if ([Text.Encoding]::UTF8.GetByteCount($text) -gt 4MB) { throw 'Backup exceeds the recovery size limit.' }
+            Write-WinimalFile "$base.json.tmp" $text
+            Move-Item -LiteralPath "$base.json.tmp" -Destination "$base.json" -ErrorAction Stop
+            Assert-WinimalPath $Context "$base.json"
+            if (-not [string]::Equals([IO.File]::ReadAllText("$base.json"),$text,[StringComparison]::Ordinal)) {
+                throw 'Backup read-back failed.'
+            }
+            if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $Tweak.Path $Tweak.Name) $before)) {
+                throw 'Registry changed during preparation. Review incomplete journal manually.'
+            }
+            Set-WinimalRegistryState -Path $Tweak.Path -Name $Tweak.Name -State $after
+            if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $Tweak.Path $Tweak.Name) $after)) { throw 'Verification failed' }
+            Write-WinimalFile "$base.done" (Get-WinimalDigest $text)
+            Write-WinimalLog $Context "$($Tweak.Id): registry value verified"
+        } finally { if ($lock) { $lock.Dispose() } }
     } catch { Write-WinimalLog $Context "$($Tweak.Id): $($_.Exception.Message)" ERROR }
 }
 
 function Restore-WinimalRun {
     [CmdletBinding(SupportsShouldProcess)]
     param([hashtable]$Context,[string]$RunId,[array]$AllowedTweaks)
-    if ($RunId -notmatch '^\d{8}-\d{6}-[a-f0-9]{32}$') { throw 'Invalid run identifier.' }
-    $path = Join-Path $Context.StateRoot $RunId
-    $manifest = Get-Content -LiteralPath (Join-Path $path 'manifest.json') -Raw -ErrorAction Stop | ConvertFrom-Json
-    if ($manifest.Schema -ne 1 -or $manifest.RunId -ne $RunId -or $manifest.Sid -ne $Context.Sid -or $manifest.Computer -ne $Context.Computer) {
-        throw 'Journal is not valid for this Windows account/computer.'
-    }
-    $records = @(Get-ChildItem -LiteralPath $path -File -Filter '*.json' | Where-Object Name -Match '^\d{5}\.json$' | Sort-Object Name -Descending)
-    foreach ($file in $records) {
-        try {
-            $record = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop | ConvertFrom-Json
-            $allowed = @($AllowedTweaks | Where-Object { $_.Id -eq $record.Id -and $_.Path -eq $record.Path -and $_.Name -eq $record.Name })
-            if ($record.Schema -ne 1 -or $allowed.Count -ne 1 -or -not (Test-WinimalStateEqual $record.After (Get-WinimalDesiredState $allowed[0]))) {
-                throw 'Record does not match the current tweak allowlist.'
-            }
-            if ($record.Before.Present -and $record.Before.Kind -notin @('DWord','QWord','String','ExpandString')) { throw 'Unsupported original value in backup.' }
+    if ($RunId -cnotmatch '\A[0-9]{8}-[0-9]{6}-[a-f0-9]{32}\z') { throw 'Invalid run identifier.' }
+    if ($Context.Mode -ne 'Rollback') { throw 'Expected rollback mode.' }
+    Assert-WinimalScope $Context
+    # Materialise the entire plan before the first write, including reverse-order validation.
+    $plan = @(Read-WinimalPlan $Context $RunId $AllowedTweaks)
+    if (-not $plan.Count) { Write-WinimalLog $Context 'No pending registry records.'; return }
+    if (-not $PSCmdlet.ShouldProcess($RunId,'Restore verified registry values')) {
+        foreach ($item in $plan) {
+            $record = $item.Record
             $current = Get-WinimalRegistryState $record.Path $record.Name
-            if (Test-WinimalStateEqual $current $record.Before) {
-                Write-WinimalLog $Context "$($record.Id): already original"; continue
-            }
-            if (-not (Test-WinimalStateEqual $current $record.After)) {
-                Write-WinimalLog $Context "$($record.Id): drift detected; refusing to overwrite" ERROR; continue
-            }
-            if ($PSCmdlet.ShouldProcess("$($record.Path) / $($record.Name)",'Restore original value')) {
-                Initialize-WinimalJournal $Context
-                if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $record.Path $record.Name) $record.After)) { throw 'Registry changed during restore preparation.' }
-                Set-WinimalRegistryState $record.Path $record.Name $record.Before
-                if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $record.Path $record.Name) $record.Before)) { throw 'Restore verification failed' }
-                Write-WinimalLog $Context "$($record.Id): restored"
-            }
-        } catch { Write-WinimalLog $Context "$($file.Name): $($_.Exception.Message)" ERROR }
+            if (Test-WinimalStateEqual $current $record.Before) { Write-WinimalLog $Context "$($record.Id): already original" }
+            elseif (Test-WinimalStateEqual $current $record.After) { Write-WinimalLog $Context "$($record.Id): would restore $($record.Path) / $($record.Name)" }
+            else { Write-WinimalLog $Context "$($record.Id): drift detected" ERROR }
+        }
+        return
     }
-    if ($records.Count -eq 0) { Write-WinimalLog $Context 'No reversible registry records in this run.' WARN }
+    $lock = Open-WinimalLock $Context
+    try {
+        $locked = @(Read-WinimalPlan $Context $RunId $AllowedTweaks)
+        if (($plan.Digest -join ',') -cne (@($locked | ForEach-Object Digest) -join ',')) { throw 'Journal changed during confirmation.' }
+        foreach ($item in $locked) {
+            $record = $item.Record
+            $current = Get-WinimalRegistryState $record.Path $record.Name
+            $original = Test-WinimalStateEqual $current $record.Before
+            if (-not $original -and -not (Test-WinimalStateEqual $current $record.After)) {
+                Write-WinimalLog $Context "$($record.Id): drift detected, refusing to overwrite" ERROR
+                continue
+            }
+            # Consume the record even if another program already restored it.
+            Write-WinimalFile "$($item.Base).undo" $item.Digest
+            if (-not $original) {
+                if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $record.Path $record.Name) $record.After)) {
+                    throw 'Registry changed during rollback. Review manually.'
+                }
+                Set-WinimalRegistryState $record.Path $record.Name $record.Before
+            }
+            if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $record.Path $record.Name) $record.Before)) {
+                throw 'Restore verification failed. Review manually.'
+            }
+            Write-WinimalFile "$($item.Base).restored" $item.Digest
+            Write-WinimalLog $Context "$($record.Id): original registry state verified"
+        }
+    } finally { $lock.Dispose() }
 }
 
-Export-ModuleMember -Function New-WinimalContext,Write-WinimalLog,Initialize-WinimalJournal,Get-WinimalRegistryState,Test-WinimalStateEqual,Invoke-WinimalRegistryTweak,Restore-WinimalRun
+function Get-WinimalRunId {
+    param([hashtable]$Context)
+    Assert-WinimalScope $Context
+    Assert-WinimalPath $Context $Context.StateRoot
+    if ([IO.Directory]::Exists($Context.StateRoot)) {
+        Get-ChildItem -LiteralPath $Context.StateRoot -Directory -ErrorAction Stop |
+            Where-Object { $_.Name -cmatch '\A[0-9]{8}-[0-9]{6}-[a-f0-9]{32}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+            Sort-Object Name -Descending | Select-Object -ExpandProperty Name
+    }
+}
+
+Export-ModuleMember -Function New-WinimalContext,Write-WinimalLog,Initialize-WinimalJournal,Get-WinimalRegistryState,Test-WinimalStateEqual,Invoke-WinimalRegistryTweak,Restore-WinimalRun,Get-WinimalScope,Assert-WinimalScope,Open-WinimalLock,Test-WinimalAdmin,Get-WinimalRunId
