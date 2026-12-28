@@ -72,6 +72,8 @@ Describe 'Registry apply, preview and rollback (isolated HKCU test key)' -Skip:(
     }
     It 'does not overwrite drift' {
         Invoke-WinimalRegistryTweak -Context $ctx -Tweak $tweak -Confirm:$false
+        $ctx.Errors | Should -Be 0
+        (Get-WinimalRegistryState $key 'Test').Value | Should -Be 1
         Set-ItemProperty -LiteralPath $key -Name Test -Value 7
         $restore = New-WinimalContext -Mode Rollback -StateRoot $state
         Restore-WinimalRun -Context $restore -RunId $ctx.RunId -AllowedTweaks @($tweak) -Confirm:$false

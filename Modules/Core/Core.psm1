@@ -65,10 +65,11 @@ function Test-WinimalStateEqual {
 function Set-WinimalRegistryState {
     param([string]$Path,[string]$Name,$State)
     if ($State.Present) {
-        if (-not (Test-Path -LiteralPath $Path)) {
-            New-Item -Path $Path -Force -ErrorAction Stop -WhatIf:$false | Out-Null
-        }
-        $key = Get-Item -LiteralPath $Path -ErrorAction Stop
+        # Get-Item returns a read-only handle. CreateSubKey opens existing keys
+        # for writing without replacing their other values.
+        if ($Path -notmatch '^(HKCU|HKLM):\\(.+)$') { throw 'Unsupported registry path.' }
+        $hive = if ($Matches[1] -eq 'HKCU') { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+        $key = $hive.CreateSubKey($Matches[2])
         try {
             $value = switch ($State.Kind) {
                 'DWord' { [int]$State.Value }
@@ -122,7 +123,7 @@ function Invoke-WinimalRegistryTweak {
         }
         Set-WinimalRegistryState -Path $Tweak.Path -Name $Tweak.Name -State $after
         if (-not (Test-WinimalStateEqual (Get-WinimalRegistryState $Tweak.Path $Tweak.Name) $after)) { throw 'Verification failed' }
-        Write-WinimalLog $Context "$($Tweak.Id): applied and verified"
+        Write-WinimalLog $Context "$($Tweak.Id): registry value verified"
     } catch { Write-WinimalLog $Context "$($Tweak.Id): $($_.Exception.Message)" ERROR }
 }
 

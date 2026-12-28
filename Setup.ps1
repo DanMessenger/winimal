@@ -67,7 +67,6 @@ function Invoke-WinimalSelection {
     if (-not $selected.Count) { throw 'No tweaks match the selected profile/module.' }
     $context = New-WinimalContext -Mode $Mode -StateRoot $stateRoot
     Write-WinimalLog $context "Winimal v0.2.1 | $Selection | $SelectedProfile | $Mode | Preview=$Preview | Account=$($identity.Name)"
-    if ($Mode -eq 'Apply' -and -not $Preview) { Initialize-WinimalJournal $context }
     try {
         $debloat = @($selected | Where-Object { $_.Module -eq 'Debloat' })
         $optimise = @($selected | Where-Object { $_.Module -eq 'Optimise' })
