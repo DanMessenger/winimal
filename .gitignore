@@ -6,3 +6,11 @@ Runs/
 TestResults/
 TestResults.xml
 .vscode/
+Audits/
+*.json
+*.json.tmp
+.env
+.env.*
+*.pem
+*.pfx
+*.key

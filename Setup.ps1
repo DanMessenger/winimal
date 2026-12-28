@@ -2,14 +2,14 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [ValidateSet('Debloat','Optimise','All')][string]$Module='All',
-    [ValidateSet('Conservative','Balanced','Minimal','Custom')][string]$Profile='Balanced',
-    [string[]]$Tweaks,
+    [ValidateSet('Conservative','Balanced','Minimal','Custom')][Alias('Profile')][string]$ProfileName='Conservative',
+    [ValidateNotNullOrEmpty()][string[]]$Tweaks,
     [switch]$Apply,
     [switch]$Audit,
     [switch]$ListTweaks,
     [switch]$SaveAudit,
-    [string]$Compare,
-    [string]$Rollback,
+    [ValidateNotNullOrEmpty()][string]$Compare,
+    [ValidateNotNullOrEmpty()][string]$Rollback,
     [switch]$RemoveApps,
     [switch]$DisableFeatures
 )
@@ -22,9 +22,9 @@ $os = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\Current
 if ([int]$os.CurrentBuildNumber -lt 22000 -or $os.InstallationType -ne 'Client') { throw 'Windows 11 client required.' }
 
 if ($Apply -and ($Audit -or $Compare -or $SaveAudit -or $ListTweaks)) { throw 'Choose apply or read-only/catalogue operations.' }
-if ($Rollback -and ($Apply -or $Audit -or $Compare -or $SaveAudit -or $ListTweaks -or $Tweaks -or $RemoveApps -or $DisableFeatures -or $PSBoundParameters.ContainsKey('Profile') -or $PSBoundParameters.ContainsKey('Module'))) { throw 'Use -Rollback independently.' }
-if ($Tweaks -and $PSBoundParameters.ContainsKey('Profile') -and $Profile -ne 'Custom') { throw '-Tweaks requires -Profile Custom (or omit -Profile).' }
-if ($Tweaks) { $Profile='Custom' }
+if ($Rollback -and ($Apply -or $Audit -or $Compare -or $SaveAudit -or $ListTweaks -or $Tweaks -or $RemoveApps -or $DisableFeatures -or $PSBoundParameters.ContainsKey('ProfileName') -or $PSBoundParameters.ContainsKey('Module'))) { throw 'Use -Rollback independently.' }
+if ($Tweaks -and $PSBoundParameters.ContainsKey('ProfileName') -and $ProfileName -ne 'Custom') { throw '-Tweaks requires -Profile Custom (or omit -Profile).' }
+if ($Tweaks) { $ProfileName='Custom' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -44,7 +44,7 @@ if (@($catalogue | Group-Object { $_.Id } | Where-Object Count -GT 1).Count) { t
 $registry = @($catalogue | Where-Object { $_.Type -eq 'Registry' })
 if (@($registry | Group-Object { "$($_.Path)|$($_.Name)" } | Where-Object Count -GT 1).Count) { throw 'Duplicate registry target.' }
 
-function Get-SelectedTweaks {
+function Get-SelectedTweak {
     param([string]$SelectedProfile,[string]$SelectedModule,[string[]]$ExplicitIds)
     $profileData = Import-PowerShellDataFile (Join-Path $PSScriptRoot "Profiles/$SelectedProfile.psd1")
     $ids = if ($ExplicitIds) { $ExplicitIds } else { $profileData.Tweaks }
@@ -63,7 +63,7 @@ function Invoke-WinimalSelection {
     if ($Mode -eq 'Apply' -and -not $Preview -and -not $isAdmin) {
         throw 'Open 64-bit PowerShell as Administrator using the SAME Windows account.'
     }
-    $selected = @(Get-SelectedTweaks $SelectedProfile $Selection $ExplicitIds)
+    $selected = @(Get-SelectedTweak $SelectedProfile $Selection $ExplicitIds)
     if (-not $selected.Count) { throw 'No tweaks match the selected profile/module.' }
     $context = New-WinimalContext -Mode $Mode -StateRoot $stateRoot
     Write-WinimalLog $context "Winimal v0.2.1 | $Selection | $SelectedProfile | $Mode | Preview=$Preview | Account=$($identity.Name)"
@@ -118,13 +118,13 @@ if ($Rollback) {
 }
 if ($Audit -or $Compare -or $SaveAudit) {
     Invoke-WinimalAuditReport -Save:$SaveAudit -Baseline $Compare -WhatIf:$WhatIfPreference
-    if (-not (Invoke-WinimalSelection $Module $Profile Audit $false $Tweaks ([bool]$RemoveApps) ([bool]$DisableFeatures))) { exit 1 }
+    if (-not (Invoke-WinimalSelection $Module $ProfileName Audit $false $Tweaks ([bool]$RemoveApps) ([bool]$DisableFeatures))) { exit 1 }
     return
 }
 if (-not $interactive) {
     $mode = if ($Apply -or $WhatIfPreference) { 'Apply' } else { 'Audit' }
-    if ($mode -eq 'Apply' -and -not $WhatIfPreference -and -not $PSCmdlet.ShouldProcess("$Profile / $Module",'Apply selected tweaks')) { return }
-    if (-not (Invoke-WinimalSelection $Module $Profile $mode ([bool]$WhatIfPreference) $Tweaks ([bool]$RemoveApps) ([bool]$DisableFeatures))) { exit 1 }
+    if ($mode -eq 'Apply' -and -not $WhatIfPreference -and -not $PSCmdlet.ShouldProcess("$ProfileName / $Module",'Apply selected tweaks')) { return }
+    if (-not (Invoke-WinimalSelection $Module $ProfileName $mode ([bool]$WhatIfPreference) $Tweaks ([bool]$RemoveApps) ([bool]$DisableFeatures))) { exit 1 }
     return
 }
 
@@ -150,8 +150,8 @@ while ($true) {
         }
         $selection = switch ($choice) { '1' {'Debloat'} '2' {'Optimise'} '3' {'All'} default {$null} }
         if (-not $selection) { continue }
-        $p = Read-Host 'Profile: Conservative, Balanced (default), Minimal, Custom'
-        if (-not $p) { $p='Balanced' }
+        $p = Read-Host 'Profile: Conservative (default), Balanced, Minimal, Custom'
+        if (-not $p) { $p='Conservative' }
         if ($p -notin @('Conservative','Balanced','Minimal','Custom')) { Write-Warning 'Unknown profile.'; continue }
         $apps = $false; $features = $false
         if ($selection -ne 'Optimise') {

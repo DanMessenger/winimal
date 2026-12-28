@@ -36,6 +36,13 @@ Describe 'Registry apply, preview and rollback (isolated HKCU test key)' -Skip:(
         Test-Path -LiteralPath $key | Should -BeFalse
         Test-Path -LiteralPath $state | Should -BeFalse
     }
+    It 'leaves the original untouched when the backup cannot be written' {
+        Mock -ModuleName Core Move-Item { throw 'Cannot finalise backup' }
+        Invoke-WinimalRegistryTweak -Context $ctx -Tweak $tweak -Confirm:$false
+        Should -Invoke Move-Item -ModuleName Core -Times 1 -Exactly
+        $ctx.Errors | Should -Be 1
+        Test-Path -LiteralPath $key | Should -BeFalse
+    }
     It 'applies, detects no-op, and restores an absent original' {
         Invoke-WinimalRegistryTweak -Context $ctx -Tweak $tweak -Confirm:$false
         $ctx.Errors | Should -Be 0

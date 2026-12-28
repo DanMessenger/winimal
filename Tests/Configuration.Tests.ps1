@@ -56,3 +56,12 @@ Describe 'PowerShell parser' {
         }
     }
 }
+
+Describe 'CLI selection safety' {
+    It 'rejects an empty selection before resolving a default profile' {
+        { & (Join-Path $root Setup.ps1) -Tweaks @() -WhatIf } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+    }
+    It 'rejects a blank rollback ID at parameter binding' {
+        { & (Join-Path $root Setup.ps1) -Rollback '' -WhatIf } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+    }
+}
