@@ -1,65 +1,64 @@
-# Validation and acceptance checklist
+# Winimal 0.3.0 acceptance checklist
 
-The [first successful CI run](https://github.com/DanMessenger/winimal/actions/runs/52367397251)
-ran Pester and PSScriptAnalyzer on both shells after the baseline registry fix.
-The registry tests use disposable HKCU keys. Hosted runners do not establish
-Windows 11 client compatibility or prove that Windows honours a preference.
-Keep real profile changes, package removal and DISM testing in disposable
-Windows 11 environments until the following checks pass.
+Run the pinned Pester and PSScriptAnalyzer checks with
+`.\.github\validate.ps1` under both 64-bit Windows PowerShell 5.1 and
+PowerShell 7. Hosted runners exercise isolated registry keys and simulated
+elevation. Only elevated runners exercise real administrator directory ACLs.
+Passing these checks does not establish Windows 11 client compatibility.
 
-## Before a daily-driver deployment
+## Windows 11 VM acceptance
 
-1. Back up personal files and verify recovery options, including any
-   BitLocker recovery key. A registry journal is not a system backup.
-2. Review the code, configuration and preview. Use a personally managed
-   Windows test machine or a disposable Windows VM/snapshot if available.
-3. Run Pester in both 64-bit Windows PowerShell 5.1 and PowerShell 7.
-4. Run `-Audit -SaveAudit`; store the printed baseline path privately.
-5. Run `-Profile Conservative -WhatIf`. Verify that no toolkit run journal
-   was created and that the registry is unchanged.
-6. Apply Conservative, record its ID, inspect the target values and rerun.
-   Preview rollback then restore. Check that original types/values return.
-7. Apply Balanced separately in User and Machine scope. Keep the two run IDs
-   separate and validate each change after signing out/in.
-8. Test selected app removals separately in Windows PowerShell 5.1, after
-   confirming app data is disposable. Verify Store reinstall if needed.
-9. Test the two optional features separately only when unused. Check
-   manual re-enable and reboot requirements. Never disable Work Folders
-   if active, or XPS if a dependent workflow exists.
-10. Check Windows Update, Defender, Firewall, Microsoft Store, existing
-    WSL/Docker if applicable, networking, sleep and restart.
-11. Reboot, idle for the same duration as the baseline, close the same
-    applications, then compare a fresh audit. Repeat for noise/variation.
+Use clean snapshots of personally managed Home and Pro VMs. Keep recovery
+keys and personal backups outside the VM. Record Windows build and edition,
+host version, account, selected IDs and observed behaviour. Restore a clean
+snapshot before destructive tests. Never disable active Work Folders or
+printing workflows.
 
-An audit is an instantaneous snapshot: memory, process counts, startup
-activity, disk space and service counts vary with updates and workload.
-Measure representative workloads before claiming a performance improvement.
-The physical memory metric is used visible memory, not the sum of process
-working sets (which may double-count shared memory). Startup inventory is
-Win32_StartupCommand, not a complete list of every autostart mechanism.
-Missing metrics are reported as unavailable rather than zero.
+1. Start `.\Winimal.ps1` from a standard 64-bit Windows PowerShell console.
+   Confirm the four choices. Choose Customise, clear the list with N, toggle
+   two registry settings and return without applying. Confirm no files or
+   registry changes. Repeat using the default preview and Details.
+2. Copy Defaults.psd1 to MyWinimal.psd1. Comment out RemovePhoneLink,
+   DisableWorkFolders and LongPaths. Check `-Config .\MyWinimal.psd1 -List`.
+   Verify these IDs stay off during a full opted-in preview. Check that a
+   misspelt ID stops execution. Test -Only, -Include and -Exclude separately.
+3. Run `-WhatIf -RemoveApps -DisableFeatures` on 5.1. Check the 33 candidates,
+   including absent packages and deferred feature checks. Verify no UAC,
+   audit files, run directories, DISM queries or changes. On 7 verify that
+   requesting app removal reports the host requirement before changes.
+4. Apply a changed user setting with `-Only ShowExtensions -Apply`. Expect
+   no UAC. Confirm the recorded original, resulting value, kind and visible
+   effect after sign-in. Rerun and expect no new backup or audit pair.
+5. Arrange for LongPaths and a user preference to need changes. Cancel the
+   single UAC prompt, then try a different admin account. Verify neither
+   changes user settings. Complete a fresh run using the original account.
+   Check the two journals share one ID. Verify the current account cannot
+   edit the machine journal without elevation.
+6. Inspect `-History`, `-Compare` and the audit menu. Check that the before
+   snapshot precedes mutation, the after snapshot follows it and the history
+   stays private. Confirm no inventory is added to the repository.
+7. Preview `-Restore -WhatIf`. Expect no elevation or writes. Restore the
+   selected run through the menu. Repeat with `-Restore` on a fresh run.
+   Verify both original registry states, consume the latest pending run only
+   and confirm completed runs disappear from restore choices. Repeat across
+   5.1 and 7 in both directions.
+8. In separate disposable snapshots, decline both destructive prompts, then
+   test one app and one feature independently with explicit consent. Verify
+   no all-user or provisioned app changes, payload deletion or automatic
+   restart. Check manual reinstall and feature re-enable.
+9. After sign-in and restart, verify Update, Defender, Firewall, Store,
+   WebView2, recovery, drivers, printing, sleep, networking, Hyper-V and WSL
+   where installed. Record any unsupported preference or side effect.
 
-## Privilege and recovery acceptance
+## Failure and recovery exercises
 
-Use only disposable Windows 11 snapshots. Keep a trusted, administrator-owned
-copy of the toolkit and record which account ran each step.
-
-1. Check that standard User apply and rollback work without elevation. Repeat
-   in an elevated console and expect refusal. Confirm elevated snapshot saving
-   and mixed-scope explicit IDs are rejected.
-2. From a standard account, verify that Machine apply and rollback are denied.
-   In an administrator console exercise LongPaths separately. Verify the
-   machine journal root, child directories, lock, logs and records deny
-   standard-user writes. Repeat with a pre-existing user-owned root and a
-   junction in its place. Expect refusal before any registry mutation.
-3. Apply in 5.1 and roll back in 7, then switch hosts. Confirm the original
-   value, kind and presence. Repeat with changed credentials, stale manifests
-   and a deliberately modified registry value. Confirm no unrelated change
-   is overwritten.
-4. Terminate the test process after the numbered intent, after the registry
-   write but before completion, and between rollback markers. Verify the OS
-   releases the lock and automatic recovery refuses ambiguous records. Revert
-   the VM snapshot between trials. Never delete markers to force recovery.
-5. Run two writers in one scope and confirm only one enters the change phase.
-   A second scope uses independent storage. Check that previews create no
-   files and a repeated successful rollback leaves the journal unchanged.
+- Try a pre-existing untrusted machine directory and a junction. Expect
+  refusal before registry mutation. Inspect parent and child ACLs.
+- Test foreign manifests, incomplete records and unrelated registry drift.
+  Preserve the original directory and verify Winimal refuses unsafe replay.
+- Interrupt the process after intent, before verified completion and between
+  rollback markers. Check lock release and manual review warnings. Do not
+  delete markers to force restoration.
+- Run concurrent writers. Verify that only one enters the change phase.
+- Compare equivalent workloads after the same idle interval across several
+  boots. Immediate audit deltas alone cannot establish performance gains.

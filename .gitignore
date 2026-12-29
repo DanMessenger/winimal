@@ -14,3 +14,4 @@ Audits/
 *.pem
 *.pfx
 *.key
+/MyWinimal.psd1

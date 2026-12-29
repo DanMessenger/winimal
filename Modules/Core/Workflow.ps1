@@ -1,0 +1,185 @@
+function Invoke-WinimalMachine {
+    param([ValidateSet('Apply','Restore')][string]$Action,
+          [ValidatePattern('\A[0-9]{8}-[0-9]{6}-[a-f0-9]{32}\z')][string]$RunId,
+          [string[]]$Ids,[switch]$DisableFeatures)
+    if ($WhatIfPreference) { throw 'Cannot start an elevated process in preview.' }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $helper = Join-Path $PSScriptRoot 'Machine.ps1'
+    $arguments = @('-NoProfile','-NonInteractive','-File',('"{0}"' -f $helper),'-RunId',$RunId,'-Sid',$sid,'-Action',$Action)
+    foreach ($id in $Ids) {
+        switch -Exact ($id) {
+            LongPaths { $arguments += '-LongPaths' }
+            DisableXps { $arguments += '-DisableXps' }
+            DisableWorkFolders { $arguments += '-DisableWorkFolders' }
+            default { throw 'Unknown machine operation.' }
+        }
+        if ($id -ne 'LongPaths' -and -not $DisableFeatures) { throw 'Feature consent required.' }
+    }
+    if ($DisableFeatures) { $arguments += '-DisableFeatures' }
+    $exe = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    Write-Host 'Approve the Windows prompt using the same account.'
+    try {
+        $process = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -PassThru -Wait -ErrorAction Stop
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 1223) {
+            throw [OperationCanceledException]::new('Elevation cancelled. No changes were started.')
+        }
+        throw
+    }
+    $code = $process.ExitCode
+    if ($code -eq 32) { throw [OperationCanceledException]::new('Elevation requires the original Windows account.') }
+    if ($code -lt 64 -or $code -gt 95) {
+        throw 'Machine helper failed. Check the account, script policy and protected journal before retrying.'
+    }
+    [pscustomobject]@{ Changed=($code -band 3); Backup=[bool]($code -band 4); Reboot=[bool]($code -band 8); Failed=[bool]($code -band 16) }
+}
+
+function Get-WinimalHistoryRoot {
+    [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'),'Winimal','History')
+}
+
+function Get-WinimalHistory {
+    $root = Get-WinimalHistoryRoot
+    $ctx = New-WinimalContext Rollback
+    $storage = @{Scope='User';StateRoot=$root}
+    Assert-WinimalPath $storage $root
+    if (-not [IO.Directory]::Exists($root)) { return }
+    foreach ($dir in Get-ChildItem -LiteralPath $root -Directory | Sort-Object CreationTimeUtc -Descending) {
+        if ($dir.Name -cnotmatch '\A[0-9]{8}-[0-9]{6}-[a-f0-9]{32}\z') { continue }
+        $path = $dir.FullName
+        Assert-WinimalPath $storage $path
+        $userPath = Join-Path $ctx.StateRoot $dir.Name
+        Assert-WinimalPath $ctx $userPath
+        $count = 0
+        if ([IO.Directory]::Exists($userPath)) {
+            $count = @(Get-ChildItem -LiteralPath $userPath -File -Filter '*.json' | Where-Object Name -Match '^[0-9]{5}\.json$').Count
+        }
+        $machine = [IO.File]::Exists("$path\machine.requested") -and -not [IO.File]::Exists("$path\machine.empty")
+        $finished = [IO.File]::Exists("$path\restored")
+        $state = if ($finished) { 'Restored' }
+                 elseif ([IO.File]::Exists("$path\cancelled")) { 'Cancelled' }
+                 elseif (-not [IO.File]::Exists("$path\complete")) { 'Check interrupted run' }
+                 elseif (-not ($count -or $machine)) { 'No registry changes' }
+                 else { 'Available' }
+        [pscustomobject]@{
+            RunId=$dir.Name; Date=$dir.CreationTime; Path=$path; Status=$state
+            UserCount=$count; Machine=$machine; Available=(-not $finished -and ($count -or $machine))
+        }
+    }
+}
+
+function Save-WinimalSnapshot {
+    param([string]$Path)
+    $snapshot = Get-WinimalAudit
+    Write-WinimalFile $Path ($snapshot | ConvertTo-Json -Depth 8)
+}
+
+function Invoke-WinimalApply {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([array]$Plan,[switch]$RemoveApps,[switch]$DisableFeatures)
+    $work = @($Plan | Where-Object Pending | ForEach-Object { $_.Tweak })
+    if (-not $work.Count) { Write-Host 'Nothing to change.'; return }
+    $machine = @($work | Where-Object { (Get-WinimalScope $_) -eq 'Machine' })
+    $user = @($work | Where-Object { (Get-WinimalScope $_) -eq 'User' } | Sort-Object Type -Descending)
+    foreach ($t in $work) {
+        if ($t.Type -eq 'App' -and -not $RemoveApps) { throw 'App removal requires explicit consent.' }
+        if ($t.Type -eq 'Feature' -and -not $DisableFeatures) { throw 'Feature changes require explicit consent.' }
+    }
+    if (-not $PSCmdlet.ShouldProcess(($work.Id -join ', '),'Apply reviewed Winimal changes and save audits')) { return }
+    $ctx = New-WinimalContext Apply
+    Assert-WinimalScope $ctx
+    $ctx.HoldLock = $true
+    $ctx.Quiet = $true
+    $root = Get-WinimalHistoryRoot
+    $folder = Join-Path $root $ctx.RunId
+    Assert-WinimalPath @{Scope='User';StateRoot=$root} $folder
+    $started = $false
+    try {
+        Open-WinimalLock $ctx -Create
+        New-Item -Path $folder -ItemType Directory -ErrorAction Stop | Out-Null
+        Write-Host "Run $($ctx.RunId)"
+        Write-Progress -Activity Winimal -Status 'Capturing baseline' -PercentComplete 0
+        Save-WinimalSnapshot "$folder\before.json"
+        Write-WinimalFile "$folder\selection.json" (ConvertTo-Json -InputObject @($work.Id))
+        $started = $true
+        if ($machine.Count) {
+            Write-Progress -Activity Winimal -Status 'Machine settings' -PercentComplete 15
+            if ('LongPaths' -in $machine.Id) { Write-WinimalFile "$folder\machine.requested" 'LongPaths' }
+            try { $result = Invoke-WinimalMachine Apply $ctx.RunId $machine.Id -DisableFeatures:$DisableFeatures }
+            catch [OperationCanceledException] {
+                Write-WinimalFile "$folder\machine.empty" 'Cancelled'
+                Write-WinimalFile "$folder\cancelled" 'No changes'
+                throw
+            }
+            $ctx.Changed += $result.Changed
+            $ctx.Reboot = $result.Reboot
+            if (-not $result.Backup -and 'LongPaths' -in $machine.Id) { Write-WinimalFile "$folder\machine.empty" 'No registry change' }
+            if ($result.Failed) { throw 'Machine changes failed. Review the protected journal. User changes were not started.' }
+        }
+        $index = 0
+        foreach ($t in $user) {
+            Write-Progress -Activity Winimal -Status $t.Description -PercentComplete (25 + 65 * $index / $user.Count)
+            if ($t.Type -eq 'Registry') { Invoke-WinimalRegistryTweak $ctx $t -Confirm:$false }
+            else { Invoke-WinimalApplication $ctx $t -RemoveApps:$RemoveApps -Confirm:$false }
+            if ($ctx.Errors) { throw "Stopped at $($t.Id). Review the journal before retrying." }
+            $index++
+        }
+        Write-WinimalFile "$folder\complete" ([string]$ctx.Changed)
+    } finally {
+        try {
+            if ($started) {
+                Write-Progress -Activity Winimal -Status 'Capturing final audit' -PercentComplete 95
+                try { Save-WinimalSnapshot "$folder\after.json" }
+                catch { Write-Warning "Could not save final audit. $($_.Exception.Message)" }
+            }
+        } finally {
+            if ($ctx.SessionLock) { $ctx.SessionLock.Dispose() }
+            Write-Progress -Activity Winimal -Completed
+        }
+    }
+    Write-Host "Changes applied $($ctx.Changed) | Already configured $(@($Plan | Where-Object Status -eq Configured).Count) | Errors $($ctx.Errors)"
+    if ($ctx.Reboot) { Write-Warning 'Restart needed. Restart manually when ready.' }
+    if ($ctx.Sequence) { Write-Host 'Some preferences may require signing out and back in.' }
+    Write-Host "History and audits saved in $folder"
+}
+
+function Invoke-WinimalRestore {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([array]$Catalogue,[string]$RunId)
+    $history = @(Get-WinimalHistory | Where-Object Available)
+    if ($RunId) { $history = @($history | Where-Object RunId -CEQ $RunId) }
+    if (-not $history.Count) {
+        if ($RunId) { throw 'No matching pending run.' }
+        Write-Host 'No pending registry changes.'
+        return
+    }
+    $run = $history[0]
+    $ctx = New-WinimalContext Rollback
+    Assert-WinimalScope $ctx
+    $registry = @($Catalogue | Where-Object Type -eq Registry)
+    Write-Host "Restore $($run.Date) | $($run.RunId) | Registry values only"
+    if ($run.UserCount) {
+        Restore-WinimalRun $ctx $run.RunId $registry -WhatIf
+        if ($ctx.Errors) { throw 'User registry drift detected. Nothing restored.' }
+    }
+    if ($run.Machine) { Write-Host 'LongPaths will be checked against the protected machine journal after elevation.' }
+    if (-not $PSCmdlet.ShouldProcess($run.RunId,'Restore registry values')) { return }
+    # Hold the same user lock as apply until both journals have been processed.
+    $ctx.HoldLock = $true
+    try {
+        Open-WinimalLock $ctx
+        if ($run.Machine) {
+            $result = Invoke-WinimalMachine Restore $run.RunId
+            if ($result.Failed) { throw 'Machine restore failed. Check for drift or incomplete records.' }
+        }
+        if ($run.UserCount) {
+            Restore-WinimalRun $ctx $run.RunId $registry -Confirm:$false
+            if ($ctx.Errors) { throw 'Restore incomplete. Check registry drift.' }
+        }
+        Write-WinimalFile "$($run.Path)\restored" 'Verified'
+    } finally {
+        if ($ctx.SessionLock) { $ctx.SessionLock.Dispose() }
+    }
+    Write-Host 'Registry restore complete. Apps and optional features require manual recovery.'
+}

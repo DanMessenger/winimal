@@ -2,228 +2,164 @@
 
 **Windows, minus the unnecessary.**
 
-**v0.2.1 alpha — Windows 11 debloat, optimisation and audit**
+Winimal 0.3.0 alpha is a dependency-free PowerShell toolkit for existing
+Windows 11 PCs. It previews changes, captures local audits and backs up
+registry values before applying them.
 
-A native PowerShell toolkit that runs on an existing Windows 11 client
-installation. It does not install developer tools, package managers or any
-other software. No custom ISO, unattended setup, or virtualisation platform
-is required. Windows PowerShell 5.1 (64-bit) is the recommended host;
-PowerShell 7 is supported by design for registry and audit operations.
-Appx and optional-feature operations require Windows PowerShell 5.1.
+## Start here
 
-**Experimental.** Automated tests cover isolated registry operations. The
-profiles still need Windows 11 acceptance testing. Review the source, back up the machine,
-and follow [the validation checklist](Docs/VALIDATION.md) before applying.
-
-## Quick start
-
-Extract this repository and open a PowerShell console in its directory.
-Run the read-only audit and a preview first:
+Use a **standard, non-elevated 64-bit Windows PowerShell 5.1** console in a
+trusted copy of this repository. PowerShell 7 supports registry changes,
+auditing and feature requests. Use 5.1 for current-user app removal.
 
 ```powershell
-.\Setup.ps1 -Audit
-.\Setup.ps1 -ListTweaks
-.\Setup.ps1 -Profile Conservative -WhatIf
+.\Winimal.ps1
 ```
 
-From a **standard, non-elevated** console, apply the reviewed user settings:
+1. **Optimise Windows** previews the current configuration. Press D to see
+   every setting, C to change the selection or A to apply.
+2. **Customise** toggles numbered entries for this run. Enter N to clear the
+   selection, enter numbers separated by commas, then press Enter to review.
+3. **System audit** shows the current system. Press C to compare a saved run.
+4. **Restore changes** lists pending registry backups by date. Choose an
+   entry to preview and confirm recovery.
+
+Start with a disposable VM snapshot. This is an aggressive alpha configuration.
+It can change gaming, privacy and Explorer behaviour. Review the
+[acceptance checklist](Docs/VALIDATION.md) before use on a daily driver.
+
+## Keep the things you use
+
+[Defaults.psd1](Defaults.psd1) selects **all 33 tweaks** for maximum
+minimisation. Copy it once, then comment out the changes you want to avoid.
+For example, comment out `'RemovePhoneLink'` to keep Phone Link, or
+`'DisableXps'` to retain XPS printing. The copy is a complete selection.
+New IDs added upstream stay off until you add them to your copy.
 
 ```powershell
-.\Setup.ps1 -Profile Conservative -Apply
+Copy-Item .\Defaults.psd1 .\MyWinimal.psd1
+notepad .\MyWinimal.psd1
+.\Winimal.ps1 -Config .\MyWinimal.psd1
 ```
 
-Launch an interactive menu with `.\Setup.ps1`. Select a module and a profile,
-review previewed changes, then type APPLY to perform them. The menu supports
-audit, snapshot saving, listing tweaks and preview-first rollback.
-Use menu option 8 to switch scope. Switching scope never elevates the process.
+The repository ignores `MyWinimal.psd1`. Use `-Config` each time you want
+your copy. The menu changes the current selection in memory only.
 
-### User and machine changes
+| Type | Candidates | What happens |
+| --- | ---: | --- |
+| Registry | 21 | 20 user preferences plus machine-wide long paths. Journalled and eligible for restore. |
+| Apps | 10 | Current account only. Type REMOVE in the menu or supply `-RemoveApps`. App data can be permanently lost. |
+| Features | 2 | XPS printing and Work Folders. Type DISABLE or supply `-DisableFeatures`. Manual recovery only. |
 
-The default `-Scope User` covers HKCU preferences and current-user apps.
-User apply, rollback and snapshot saving require a standard console.
-Machine apply and rollback require an administrator console and explicit
-`-Scope Machine`. Use a reviewed copy of Winimal in a location protected
-against unprivileged edits before running any code as administrator.
+The selection file never grants destructive consent. In the menu, press
+Enter at either consent prompt to skip that group. A feature's current state
+is checked only during apply because even DISM inventory can write logs.
+Keep Work Folders if you sync work files and XPS if your workflow needs it.
 
-Profiles span both scopes. A profile run warns about entries outside the
-chosen scope and skips them. Explicit IDs in the wrong scope stop selection.
-For example, Balanced has 13 user registry settings and one machine setting.
-Preview each scope separately. Apply only after reviewing the output.
+## Command line
 
 ```powershell
-.\Setup.ps1 -Profile Balanced -Scope User -WhatIf
-.\Setup.ps1 -Scope Machine -Tweaks LongPaths -WhatIf
-# In an administrator console on a disposable test machine
-.\Setup.ps1 -Scope Machine -Tweaks LongPaths -Apply
+.\Winimal.ps1 -List
+.\Winimal.ps1 -WhatIf
+.\Winimal.ps1 -Apply
+.\Winimal.ps1 -Audit
+.\Winimal.ps1 -History
+.\Winimal.ps1 -Compare
+.\Winimal.ps1 -Restore -WhatIf
+.\Winimal.ps1 -Restore
 ```
 
-CLI selection without `-Apply` or `-WhatIf` performs a read-only registry
-configuration audit. `-WhatIf` uses PowerShell ShouldProcess and does not
-create toolkit journals, change registry values, remove packages or invoke
-DISM. Windows inventory operations may generate routine OS diagnostic logs.
-For optional features, DISM inventory is deliberately deferred to apply
-because DISM writes logs even when querying.
-
-Winimal does not self-elevate, change execution policy, reboot, or bypass
-organisational policy. On downloaded files, follow your normal script
-review and security policy rather than disabling execution-policy checks.
-
-## Profiles and selections
-
-| Profile | Scope | Registry settings | App removal candidates |
-| --- | --- | ---: | ---: |
-| Conservative (alpha default) | Small, low-impact baseline | 5 | 0 |
-| Balanced | Consumer suggestions, privacy, UI, long paths, background capture | 14 | 3 |
-| Minimal | Balanced plus stronger gaming and visual preferences | 19 | 8 |
-| Custom | Explicit selections or edit Profiles/Custom.psd1 | 2 default | 0 default |
-
-Profiles are cumulative except Custom. App removal is **never** performed
-without the separate `-RemoveApps` switch (or menu opt-in). Feature disabling
-is never included in Conservative/Balanced/Minimal and requires
-`-DisableFeatures` and an explicitly selected feature ID.
+`-Apply` runs the selected registry changes immediately. Preview first.
+Use `-Confirm` for an additional prompt. A selection without `-Apply`
+displays the plan. `-WhatIf` never starts the elevated helper, saves audits,
+creates journals, removes apps or invokes DISM.
 
 ```powershell
-# Preview only Debloat from Balanced; gated app candidates are skipped.
-.\Setup.ps1 -Module Debloat -Profile Balanced -WhatIf
+# Review every candidate, including both optional groups.
+.\Winimal.ps1 -RemoveApps -DisableFeatures -WhatIf
 
-# Start from Minimal, but do not remove apps unless additionally opted in.
-.\Setup.ps1 -Profile Minimal -WhatIf
+# Apply an edited copy, including its selected app removals. Keep features.
+.\Winimal.ps1 -Config .\MyWinimal.psd1 -RemoveApps -Apply
 
-# Current-user app removals (app data may be lost).
-.\Setup.ps1 -Module Debloat -Profile Balanced -RemoveApps -WhatIf
-.\Setup.ps1 -Module Debloat -Profile Balanced -RemoveApps -Apply
+# Adjust a configuration for one run.
+.\Winimal.ps1 -Config .\MyWinimal.psd1 -Include ShowHidden -Exclude HideWidgets -WhatIf
 
-# Select individual tweaks (omit -Profile or specify Custom).
-.\Setup.ps1 -Tweaks ShowExtensions,DisableTransparency -WhatIf
-.\Setup.ps1 -Profile Custom -Tweaks RemoveCopilot -RemoveApps -WhatIf
-.\Setup.ps1 -Scope Machine -Profile Custom -Tweaks DisableXps -DisableFeatures -WhatIf
+# Select exactly these changes, independent of the defaults.
+.\Winimal.ps1 -Only ShowExtensions,LongPaths -WhatIf
+.\Winimal.ps1 -Only RemoveSolitaire -RemoveApps -WhatIf
+.\Winimal.ps1 -Only DisableXps -DisableFeatures -WhatIf
 ```
 
-Removing apps is limited to an exact allowlist and the current user; no
-all-user or provisioning removal. Windows updates may restore applications.
-Reinstall from Microsoft Store when available. Removing Phone Link, Xbox
-or Copilot may break features you actually use; keep those unselected unless
-you understand the impact. The toolkit cannot restore app data.
+Use `-Only` independently of `-Include` and `-Exclude`. Explicit app or
+feature IDs require the corresponding consent switch. Unknown, duplicate
+and conflicting IDs stop selection. `-List` shows IDs, risk and impact notes.
 
-Optional features are disabled without the DISM Remove parameter, without
-component store cleanup and without automatic reboot. They are not included
-in automated rollback. To manually restore a feature after checking the
-original log, use Windows PowerShell as Administrator:
+## Elevation and recovery
+
+Winimal checks user and machine settings together. If machine work is pending
+it requests UAC once before making user changes. Approve with the **same
+Windows account**. A different administrator account cannot perform the
+operation. Use a reviewed copy of the code protected against untrusted edits.
+Winimal does not change execution policy, automatically restart Windows or
+run downloaded scripts.
+
+Each real apply with pending work gets one run ID. The user process and
+elevated Windows PowerShell helper keep separate journals. A failure stops
+further changes. Previously applied changes can remain in place. Review the
+run before retrying. Some preferences need sign-out or an application restart.
+
+| Local location | Contents |
+| --- | --- |
+| `%LOCALAPPDATA%\Winimal\History` | Run selection, status and before/after audit snapshots |
+| `%LOCALAPPDATA%\Winimal\Runs` | User journal and log |
+| `%ProgramData%\WinimalMachineRuns` | Protected machine journal and log |
+
+`-Restore` restores the latest pending registry run. `-Compare` compares
+the latest complete snapshot pair. Both accept `-RunId` from `-History`.
+The restore preview checks user records without elevation. Machine records
+are validated by the helper after UAC approval. Resolve detected drift before
+retrying. Winimal refuses unexpected ACLs, linked journal paths, unsupported
+types, foreign manifests and incomplete records.
+
+Each registry operation flushes and reads back a numbered backup before
+writing. A checksum marker records verified completion. Rollback checks
+the expected applied value, restores in reverse order within each journal
+and records completion. Checksums detect corruption. They cannot authenticate
+a journal against someone with write access. Preserve incomplete journals
+for manual review. Never edit markers or import another person's backups.
+Registry recovery cannot identify a later identical write by another tool.
+
+Reinstall removed apps through Microsoft Store where available. Lost app data
+may be unrecoverable. To re-enable a previously enabled feature, check the
+original log and use an administrator Windows PowerShell console. Substitute
+`WorkFolders-Client` for Work Folders.
 
 ```powershell
 Enable-WindowsOptionalFeature -Online -FeatureName Printing-XPSServices-Features -All -NoRestart
 ```
 
-Use WorkFolders-Client instead for Work Folders. Reboot manually if required.
-Do not enable a feature that was originally disabled.
+## Audits and limitations
 
-## Catalogue
+Snapshots contain machine and account identifiers, inventory names, memory,
+processes, services, startup items, tasks, storage, power plan and, on 5.1,
+Appx inventory. Keep these local files private. Missing measurements remain
+unavailable. Immediate deltas include workload noise. Compare equivalent
+workloads after the same idle period before drawing performance conclusions.
+A verified registry write alone cannot prove a build honours that preference.
 
-Configuration lives in separate PSD1 data files. Each entry has a stable
-ID, module, type, level, minimum build, description and impact note.
-Registry preferences cover:
+Winimal leaves Windows Update, Defender, Firewall, servicing, Store, WebView2,
+recovery, drivers, Hyper-V and WSL alone. It does not bulk-disable tasks or
+services, install software or claim benchmark gains.
 
-- Consumer: Widgets button, tips, welcome, settings/Start recommendations,
-  suggested app installation.
-- Privacy: advertising ID, tailored experiences and personalised launch
-  tracking.
-- Gaming: background/game capture and controller Game Bar shortcut.
-- Interface: extensions, hidden files (Custom only), shake-to-minimise,
-  Task View (Custom only), transparency and animations.
-- Optimisation: long paths (compatible applications only).
-- Applications: ten exact current-user app names.
-- Features: XPS printing and Work Folders (Custom only).
+## Upgrading and development
 
-A stored registry value proves the setting was written, not that every
-Windows build honours it. Some preferences are best effort and may need a
-sign-out/sign-in. Apply only to personally managed PCs. Windows policies can
-override local settings, and Winimal does not change Group Policy settings.
+0.3.0 replaces Setup.ps1, named profiles and scope flags. Finish any
+0.2.x rollback with the matching reviewed version and catalogue. The new
+history index covers runs made with 0.3.0.
 
-### Safety boundaries / intentionally deferred
-
-- No Defender, Firewall, UAC, Windows Update, Store, WebView2, component
-  store or recovery changes.
-- No bulk service/task disabling, no generic networking/MTU tuning, no
-  automatic power plan switch, no deletion of user files or temp data.
-  Services, tasks, startup and power plan are audited rather than changed
-  until specific safe changes have been validated.
-- No changes to diagnostic data policy, network telemetry blocking,
-  global background-app policy, or CPU scheduler/priority hacks.
-- No OneDrive uninstall (review syncing, Files On-Demand and backups first).
-- No Recall snapshot/policy modifications: some policy changes erase
-  snapshots. Review Windows Settings for Recall separately.
-- No WSL, Hyper-V, printing subsystem, accessibility, remote access or
-  device-driver removal. The XPS feature is independently opt-in.
-- No benchmarks or performance gains are claimed.
-
-## Audit and before/after comparisons
-
-```powershell
-.\Setup.ps1 -Audit
-.\Setup.ps1 -Audit -SaveAudit
-
-# Copy the printed snapshot path from the initial run.
-.\Setup.ps1 -Compare 'C:\Users\You\AppData\Local\Winimal\Audits\YOUR-SNAPSHOT.json'
-
-# Compare and explicitly save a new snapshot.
-.\Setup.ps1 -Compare 'C:\Path\To\Baseline.json' -SaveAudit
-```
-
-Audit reports visible memory, processes, automatic/running services,
-startup entries, enabled/scheduled tasks, current-user Appx count (5.1),
-system drive space, active power plan and the top process working sets.
-Saved JSON includes inventory names and local computer/account identifiers;
-keep it private. No startup command lines or task arguments are exported.
-A missing query is reported as unavailable, not zero.
-
-Snapshots are stored in %LOCALAPPDATA%\Winimal\Audits only when explicitly
-requested (and not under WhatIf). Comparisons are constrained to the same
-computer/account and show signed deltas. Use the same PowerShell host,
-same versions, same workload, same time after boot and repeated runs.
-Winimal has no network or export service and does not upload your audit.
-
-## Journal and rollback
-
-Keep the printed run ID, scope and matching catalogue together. Use the same
-computer and Windows account for rollback, including preview. User journals
-live under `%LOCALAPPDATA%\Winimal\Runs`. Machine journals live under
-`%ProgramData%\WinimalMachineRuns` with access restricted to Administrators
-and SYSTEM. Winimal refuses unexpected permissions and filesystem links.
-It never automatically replays the original schema-1 journals.
-
-```powershell
-.\Setup.ps1 -Rollback 'ACTUAL-RUN-ID' -WhatIf
-.\Setup.ps1 -Rollback 'ACTUAL-RUN-ID'
-# For a separate machine run, use an administrator console
-.\Setup.ps1 -Scope Machine -Rollback 'MACHINE-RUN-ID' -WhatIf
-.\Setup.ps1 -Scope Machine -Rollback 'MACHINE-RUN-ID'
-```
-
-Rollback restores scalar original registry types (DWORD, QWORD, String,
-ExpandString) and removes a previously absent named value without deleting
-its parent key. It validates the machine/account, current catalogue and
-expected applied value, refuses to overwrite drift, and processes the
-journal in reverse order. LongPathsEnabled accepts only an absent value or
-a DWORD of 0 or 1. Roll back newest runs first. A different tool writing
-exactly the same applied value cannot be detected.
-
-Each approved registry change flushes a numbered JSON backup before writing
-and creates a matching `.done` checksum only after reading the value back.
-Rollback creates `.undo` before restoring and `.restored` after verification.
-Completed records are never applied again while these markers are intact.
-Checksums detect corruption. Anyone with write access to the journal can
-replace them. Keep the directory private and never import someone else's run.
-
-If verification fails or a run was interrupted, preserve the entire directory.
-Compare the original, intended and current values manually before taking
-further action. Do not fabricate markers or remove incomplete files to force
-rollback. A journal is not a full backup. App data, Windows features and
-other system state have no automatic recovery.
-
-## Development
-
-No third-party tools are required to run Winimal. The following are optional
-only for development and validation:
+Runtime code lives under `Modules` by operation. `Config` defines target
+metadata. `Defaults.psd1` controls selection. The following pinned tools are
+only needed for development. Run validation under both shells.
 
 ```powershell
 Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser
@@ -231,23 +167,5 @@ Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser
 .\.github\validate.ps1
 ```
 
-Tests include catalogue/profile invariants, source parsing, ShouldProcess
-gates, audit comparisons and disposable HKCU registry apply/rollback tests.
-The [CI workflow](https://github.com/DanMessenger/winimal/actions/workflows/test.yml) runs the same checks
-under Windows PowerShell 5.1 and PowerShell 7 on Windows runners.
-See the [roadmap and review](Docs/ROADMAP.md),
-[validation](Docs/VALIDATION.md), [attribution](Docs/ATTRIBUTION.md),
-and the MIT licence.
-
-## Layout
-
-```text
-winimal/
-  Setup.ps1
-  Config/{Consumer,Privacy,Gaming,Interface,Optimisation,Applications,Features}.psd1
-  Profiles/{Conservative,Balanced,Minimal,Custom}.psd1
-  Modules/{Core,Debloat,Optimise,Audit}/
-  Tests/
-  Docs/
-  .github/workflows/test.yml
-```
+[Roadmap](Docs/ROADMAP.md) | [Validation](Docs/VALIDATION.md) |
+[Attribution](Docs/ATTRIBUTION.md) | [MIT licence](LICENSE)
