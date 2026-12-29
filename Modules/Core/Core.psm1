@@ -6,11 +6,12 @@ function New-WinimalContext {
     [CmdletBinding()]
     param([ValidateSet('Apply','Audit','Rollback')][string]$Mode, [string]$StateRoot, [ValidateSet('User','Machine')][string]$Scope='User')
     $Scope = if ($Scope -eq 'Machine') { 'Machine' } else { 'User' }
-    if ($Scope -eq 'Machine' -and $StateRoot) { throw 'Custom machine root refused.' }
+    $protected = $Scope -eq 'Machine' -or (Test-WinimalAdmin)
+    if ($protected -and $StateRoot) { throw 'Custom protected journal root refused.' }
     if (-not $StateRoot) { $StateRoot = Get-WinimalRoot $Scope }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     @{
-        Mode=$Mode; Scope=$Scope; StateRoot=$StateRoot; Sid=$identity.User.Value
+        Mode=$Mode; Scope=$Scope; StateRoot=$StateRoot; Sid=$identity.User.Value; Protected=$protected
         Computer=[Environment]::MachineName; RunId=('{0}-{1}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N'))
         RunPath=$null; Errors=0; Changed=0; Quiet=$false; Reboot=$false; Sequence=0; HoldLock=$false; SessionLock=$null
     }

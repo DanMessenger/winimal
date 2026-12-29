@@ -42,8 +42,12 @@ printing workflows.
    Verify both original registry states, consume the latest pending run only
    and confirm completed runs disappear from restore choices. Repeat across
    5.1 and 7 in both directions.
-8. In separate disposable snapshots, decline both destructive prompts, then
-   test one app and one feature independently with explicit consent. Verify
+8. In disposable snapshots, confirm Enter cancels the entire preview. Select
+   one disposable app and one unused feature, review their names and risks,
+   then type lowercase y once. Repeat with uppercase Y from an Administrator
+   console. Verify no extra UAC prompt in that console. Check both user and
+   machine changes and restore in the same console type. Confirm each mode
+   lists only its own history and cannot replay the other's backups. Verify
    no all-user or provisioned app changes, payload deletion or automatic
    restart. Check manual reinstall and feature re-enable.
 9. After sign-in and restart, verify Update, Defender, Firewall, Store,

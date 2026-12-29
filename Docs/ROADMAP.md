@@ -4,7 +4,8 @@
 
 The shipped Defaults.psd1 selects the full catalogue. Users can copy it
 and comment out changes to keep. The menu supports a one-run selection.
-App removal and feature disabling each need explicit consent.
+One Y approves the displayed menu plan. CLI app removal and feature
+disabling still require separate opt-in switches.
 
 | Priority | Implemented |
 | --- | --- |

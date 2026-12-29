@@ -9,17 +9,22 @@ function Get-WinimalRoot {
     if ($Scope -eq 'Machine') {
         return [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'),'WinimalMachineRuns')
     }
+    if (Test-WinimalAdmin) {
+        # Never let an elevated process consume a standard user's writable history.
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        return [IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'),"WinimalAdmin-$sid")
+    }
     return [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'),'Winimal','Runs')
 }
 
 function Assert-WinimalScope {
     param([hashtable]$Context)
     if ($Context.Scope -notin 'Machine','User') { throw 'Invalid scope.' }
-    if ((Test-WinimalAdmin) -ne ($Context.Scope -eq 'Machine')) {
-        throw 'Use a standard console for User changes and an administrator console for Machine changes.'
+    if ((Test-WinimalAdmin) -ne $Context.Protected -or ($Context.Scope -eq 'Machine' -and -not $Context.Protected)) {
+        throw 'The Windows security context changed. Start Winimal again.'
     }
-    if ($Context.Scope -eq 'Machine' -and $Context.StateRoot -cne (Get-WinimalRoot Machine)) {
-        throw 'Machine journal root cannot be overridden.'
+    if ($Context.Protected -and $Context.StateRoot -cne (Get-WinimalRoot $Context.Scope)) {
+        throw 'Protected journal root cannot be overridden.'
     }
 }
 
@@ -91,7 +96,7 @@ function Assert-WinimalPath {
         try { $attributes = [IO.File]::GetAttributes($part) }
         catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] { break }
         if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Journal link refused: $part" }
-        if ($Context.Scope -eq 'Machine' -and $part.Length -ge $Context.StateRoot.Length) {
+        if ($Context['Protected'] -and $part.Length -ge $Context.StateRoot.Length) {
             Assert-WinimalMachineAcl (Get-Acl -LiteralPath $part -ErrorAction Stop) ($part -ceq $Context.StateRoot)
         }
     }
@@ -105,7 +110,7 @@ function Open-WinimalLock {
     Assert-WinimalPath $Context $root
     if ($Create -and -not [IO.Directory]::Exists($root)) {
         $dir = [IO.DirectoryInfo]::new($root)
-        if ($Context.Scope -eq 'Machine') {
+        if ($Context.Protected) {
             $acl = New-WinimalMachineAcl
             if ($PSVersionTable.PSEdition -eq 'Desktop') { $dir.Create($acl) }
             else { [IO.FileSystemAclExtensions]::Create($dir,$acl) }

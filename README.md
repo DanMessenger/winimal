@@ -8,8 +8,8 @@ registry values before applying them.
 
 ## Start here
 
-Use a **standard, non-elevated 64-bit Windows PowerShell 5.1** console in a
-trusted copy of this repository. PowerShell 7 supports registry changes,
+Use **64-bit Windows PowerShell 5.1** in a trusted copy of this repository.
+Both standard and Administrator consoles work. PowerShell 7 supports registry changes,
 auditing and feature requests. Use 5.1 for current-user app removal.
 
 ```powershell
@@ -17,7 +17,9 @@ auditing and feature requests. Use 5.1 for current-user app removal.
 ```
 
 1. **Optimise Windows** previews the current configuration. Press D to see
-   every setting, C to change the selection or A to apply.
+   every setting, C to change the selection or Y to apply all displayed
+   changes, including the listed app removals and feature disables.
+   Lowercase y also works. Enter goes back without applying anything.
 2. **Customise** toggles numbered entries for this run. Enter N to clear the
    selection, enter numbers separated by commas, then press Enter to review.
 3. **System audit** shows the current system. Press C to compare a saved run.
@@ -48,11 +50,11 @@ your copy. The menu changes the current selection in memory only.
 | Type | Candidates | What happens |
 | --- | ---: | --- |
 | Registry | 21 | 20 user preferences plus machine-wide long paths. Journalled and eligible for restore. |
-| Apps | 10 | Current account only. Type REMOVE in the menu or supply `-RemoveApps`. App data can be permanently lost. |
-| Features | 2 | XPS printing and Work Folders. Type DISABLE or supply `-DisableFeatures`. Manual recovery only. |
+| Apps | 10 | Current account only. App data can be permanently lost. CLI opt-in uses `-RemoveApps`. |
+| Features | 2 | XPS printing and Work Folders. Manual recovery only. CLI opt-in uses `-DisableFeatures`. |
 
-The selection file never grants destructive consent. In the menu, press
-Enter at either consent prompt to skip that group. A feature's current state
+The menu asks once for the whole plan. Use Customise to deselect apps or
+features you want to keep before pressing Y. A feature's current state
 is checked only during apply because even DISM inventory can write logs.
 Keep Work Folders if you sync work files and XPS if your workflow needs it.
 
@@ -96,10 +98,11 @@ and conflicting IDs stop selection. `-List` shows IDs, risk and impact notes.
 
 ## Elevation and recovery
 
-Winimal checks user and machine settings together. If machine work is pending
-it requests UAC once before making user changes. Approve with the **same
-Windows account**. A different administrator account cannot perform the
-operation. Use a reviewed copy of the code protected against untrusted edits.
+Winimal checks user and machine settings together. A standard console requests
+UAC once if machine work is pending. Approve with the **same Windows account**.
+An Administrator console uses its existing privileges. Current-user changes
+always target the account running PowerShell. Use a reviewed copy of the code
+protected against untrusted edits.
 Winimal does not change execution policy, automatically restart Windows or
 run downloaded scripts.
 
@@ -110,14 +113,18 @@ run before retrying. Some preferences need sign-out or an application restart.
 
 | Local location | Contents |
 | --- | --- |
-| `%LOCALAPPDATA%\Winimal\History` | Run selection, status and before/after audit snapshots |
-| `%LOCALAPPDATA%\Winimal\Runs` | User journal and log |
+| `%LOCALAPPDATA%\Winimal\History` | Standard console selection, status and audit snapshots |
+| `%LOCALAPPDATA%\Winimal\Runs` | Standard console user journal and log |
+| `%ProgramData%\WinimalAdmin-<SID>` | Administrator console user journals and protected History folder |
 | `%ProgramData%\WinimalMachineRuns` | Protected machine journal and log |
 
-`-Restore` restores the latest pending registry run. `-Compare` compares
+Use the **same account and console type** for history, comparison and restore.
+Administrator sessions keep their records separate so elevated recovery
+cannot replay user-writable backups. `-Restore` restores the latest pending
+registry run. `-Compare` compares
 the latest complete snapshot pair. Both accept `-RunId` from `-History`.
-The restore preview checks user records without elevation. Machine records
-are validated by the helper after UAC approval. Resolve detected drift before
+The restore preview checks user records without launching the helper. Machine
+records are validated by the helper during restore. Resolve detected drift before
 retrying. Winimal refuses unexpected ACLs, linked journal paths, unsupported
 types, foreign manifests and incomplete records.
 

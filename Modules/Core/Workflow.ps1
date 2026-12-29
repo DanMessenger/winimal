@@ -17,9 +17,15 @@ function Invoke-WinimalMachine {
     }
     if ($DisableFeatures) { $arguments += '-DisableFeatures' }
     $exe = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    Write-Host 'Approve the Windows prompt using the same account.'
+    $launch = @{}
+    if (Test-WinimalAdmin) {
+        $launch.NoNewWindow = $true
+    } else {
+        $launch.Verb = 'RunAs'
+        Write-Host 'Approve the Windows prompt using the same account.'
+    }
     try {
-        $process = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -PassThru -Wait -ErrorAction Stop
+        $process = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory ([Environment]::SystemDirectory) @launch -PassThru -Wait -ErrorAction Stop
     } catch {
         $cause = $_.Exception.GetBaseException()
         if ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 1223) {
@@ -36,13 +42,15 @@ function Invoke-WinimalMachine {
 }
 
 function Get-WinimalHistoryRoot {
+    param($Context)
+    if ($Context['Protected']) { return (Join-Path $Context.StateRoot 'History') }
     [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'),'Winimal','History')
 }
 
 function Get-WinimalHistory {
-    $root = Get-WinimalHistoryRoot
     $ctx = New-WinimalContext Rollback
-    $storage = @{Scope='User';StateRoot=$root}
+    $root = Get-WinimalHistoryRoot $ctx
+    $storage = if ($ctx['Protected']) { $ctx } else { @{StateRoot=$root} }
     Assert-WinimalPath $storage $root
     if (-not [IO.Directory]::Exists($root)) { return }
     foreach ($dir in Get-ChildItem -LiteralPath $root -Directory | Sort-Object CreationTimeUtc -Descending) {
@@ -91,13 +99,15 @@ function Invoke-WinimalApply {
     Assert-WinimalScope $ctx
     $ctx.HoldLock = $true
     $ctx.Quiet = $true
-    $root = Get-WinimalHistoryRoot
+    $root = Get-WinimalHistoryRoot $ctx
     $folder = Join-Path $root $ctx.RunId
-    Assert-WinimalPath @{Scope='User';StateRoot=$root} $folder
+    $storage = if ($ctx['Protected']) { $ctx } else { @{StateRoot=$root} }
+    Assert-WinimalPath $storage $folder
     $started = $false
     try {
         Open-WinimalLock $ctx -Create
         New-Item -Path $folder -ItemType Directory -ErrorAction Stop | Out-Null
+        Assert-WinimalPath $storage $folder
         Write-Host "Run $($ctx.RunId)"
         Write-Progress -Activity Winimal -Status 'Capturing baseline' -PercentComplete 0
         Save-WinimalSnapshot "$folder\before.json"

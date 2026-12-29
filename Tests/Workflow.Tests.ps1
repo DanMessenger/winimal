@@ -146,7 +146,19 @@ Describe 'Combined workflow' {
 
 Describe 'Elevation protocol' {
     BeforeEach {
+        Mock -ModuleName UI Test-WinimalAdmin { $false }
         Mock -ModuleName UI Start-Process { [pscustomobject]@{ExitCode=79} }
+    }
+    It 'reuses an administrator console without asking for UAC again' {
+        Mock -ModuleName UI Test-WinimalAdmin { $true }
+        InModuleScope UI {
+            $null = Invoke-WinimalMachine Apply '20261228-100000-0123456789abcdef0123456789abcdef' @('LongPaths')
+            $ctx = @{Protected=$true;StateRoot=$TestDrive}
+            Get-WinimalHistoryRoot $ctx | Should -Be (Join-Path $TestDrive History)
+        }
+        Should -Invoke Start-Process -ModuleName UI -Exactly -Times 1 -ParameterFilter {
+            $NoNewWindow -and -not $Verb -and $Wait
+        }
     }
     It 'uses one fixed helper with validated switches and decodes its report' {
         InModuleScope UI {
@@ -202,15 +214,23 @@ Describe 'User apply and automatic restore on a disposable registry key' {
         Import-Module (Join-Path $PSScriptRoot '../Modules/Core/Core.psm1') -Force
         Import-Module (Join-Path $PSScriptRoot '../Modules/UI/UI.psm1') -Force
     }
-    It 'keeps snapshots separate from a replayable journal and skips a second apply' {
+    It 'applies once and restores with isolated history (Administrator = <Elevated>)' -ForEach @(
+        @{Elevated=$false},@{Elevated=$true}
+    ) {
         $key = 'HKCU:\Software\WinimalTest-' + [guid]::NewGuid().ToString('N')
         $t = @{Id='Example';Path=$key;Name='Example';Kind='DWord';Value=1;Type='Registry'
                Category='Interface';Description='Isolated preference';Note='Test'}
-        $runs = Join-Path $TestDrive Runs
+        $runs = Join-Path $TestDrive "Runs-$Elevated"
         $history = Join-Path $TestDrive History
         Mock -ModuleName Core Get-WinimalRoot { $runs }
-        Mock -ModuleName Core Test-WinimalAdmin { $false }
-        Mock -ModuleName UI Get-WinimalHistoryRoot { $history }
+        Mock -ModuleName Core Test-WinimalAdmin { $Elevated }
+        if ($Elevated) {
+            # Simulate only the token and ACL on a non-admin runner.
+            New-Item -ItemType Directory -Path $runs | Out-Null
+            Mock -ModuleName Core Assert-WinimalMachineAcl {}
+        } else {
+            Mock -ModuleName UI Get-WinimalHistoryRoot { $history }
+        }
         Mock -ModuleName UI Get-WinimalAudit { [pscustomobject]@{Schema=1;Metrics=@{ProcessCount=1}} }
         Mock -ModuleName UI Invoke-WinimalMachine { throw 'No elevation expected' }
         try {
@@ -224,6 +244,10 @@ Describe 'User apply and automatic restore on a disposable registry key' {
             $run = Get-WinimalHistory
             $run.UserCount | Should -Be 1
             $run.Machine | Should -BeFalse
+            if ($Elevated) {
+                (Split-Path -Parent $run.Path) | Should -Be (Join-Path $runs History)
+                Should -Invoke Assert-WinimalMachineAcl -ModuleName Core -Times 1
+            }
             $plan = @(Get-WinimalPreview @($t))
             Invoke-WinimalApply $plan -Confirm:$false
             @(Get-WinimalHistory).Count | Should -Be 1
@@ -235,6 +259,48 @@ Describe 'User apply and automatic restore on a disposable registry key' {
             (Get-WinimalHistory).Status | Should -Be 'Restored'
         } finally {
             if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Force }
+        }
+    }
+}
+
+Describe 'One confirmation for the reviewed plan' {
+    BeforeEach {
+        $items = @(
+            [pscustomobject]@{Status='Remove';Pending=$true;Tweak=@{Type='App'}}
+            [pscustomobject]@{Status='Check on apply';Pending=$true;Tweak=@{Type='Feature'}}
+        )
+        Mock -ModuleName UI Get-WinimalPreview { $items }
+        Mock -ModuleName UI Show-WinimalPlan {}
+        Mock -ModuleName UI Write-Host {}
+        Mock -ModuleName UI Write-Warning { throw $Message } -ParameterFilter { $Message -notlike 'App removal omitted*' }
+        Mock -ModuleName UI Invoke-WinimalApply {}
+        $responses = [Collections.Generic.Queue[string]]::new()
+        Mock -ModuleName UI Read-Host {
+            if (-not $responses.Count) { throw 'Unexpected extra prompt' }
+            $responses.Dequeue()
+        }
+    }
+    It 'accepts <Answer> for both displayed groups without extra prompts' -ForEach @(
+        @{Answer='y'},@{Answer='Y'}
+    ) {
+        foreach ($inputText in '1','D',$Answer,'0') { $responses.Enqueue($inputText) }
+        Show-WinimalMenu $catalogue 26100
+        Should -Invoke Invoke-WinimalApply -ModuleName UI -Exactly -Times 1 -ParameterFilter {
+            $RemoveApps -and $DisableFeatures -and $Plan.Count -eq 2
+        }
+        Should -Invoke Read-Host -ModuleName UI -Exactly -Times 4
+    }
+    It 'makes no changes for Enter, N, the old shortcut or invalid input' {
+        foreach ($inputText in '1','','1','n','1','A','1','unexpected','0') { $responses.Enqueue($inputText) }
+        Show-WinimalMenu $catalogue 26100
+        Should -Invoke Invoke-WinimalApply -ModuleName UI -Exactly -Times 0
+    }
+    It 'does not consent to groups absent from the plan' {
+        $items = @([pscustomobject]@{Status='Change';Pending=$true;Tweak=@{Type='Registry'}})
+        foreach ($inputText in '1','y','0') { $responses.Enqueue($inputText) }
+        Show-WinimalMenu $catalogue 26100
+        Should -Invoke Invoke-WinimalApply -ModuleName UI -Exactly -Times 1 -ParameterFilter {
+            -not $RemoveApps -and -not $DisableFeatures
         }
     }
 }

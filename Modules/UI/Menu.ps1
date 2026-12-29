@@ -1,7 +1,10 @@
 function Show-WinimalPlan {
     param([array]$Plan,[switch]$Details)
     if ($Details) {
-        $Plan | Format-Table Id,Status,Description,Note -Wrap -AutoSize | Out-Host
+        foreach ($item in $Plan) {
+            Write-Host "  [$($item.Status)] $($item.Description) ($($item.Id))"
+            if ($item.Pending) { Write-Host "    $($item.Note)" -ForegroundColor DarkGray }
+        }
     } else {
         $Plan | Where-Object Pending | Group-Object Category |
             Select-Object @{N='Category';E={$_.Name}},@{N='Selected';E={$_.Count}} |
@@ -10,10 +13,14 @@ function Show-WinimalPlan {
     $pending = @($Plan | Where-Object Pending)
     Write-Host "Pending $($pending.Count) | Already configured $(@($Plan | Where-Object Status -eq Configured).Count) | Absent or protected $(@($Plan | Where-Object Status -eq 'Absent or protected').Count)"
     foreach ($row in $pending | Where-Object { $_.Tweak.Type -ne 'Registry' }) {
-        Write-Host "  $($row.Status) - $($row.Description)" -ForegroundColor Yellow
+        $action = if ($row.Tweak.Type -eq 'App') { 'Remove' } else { 'Disable if enabled' }
+        Write-Host "  $action - $($row.Description)" -ForegroundColor Yellow
+    }
+    if (@($pending | Where-Object Status -eq Remove).Count) {
+        Write-Host 'Removing apps can permanently delete their data.' -ForegroundColor Yellow
     }
     if (@($pending | Where-Object Status -eq 'Check on apply').Count) {
-        Write-Host 'Feature status is checked only on apply. Disabled features require manual re-enabling.'
+        Write-Host 'Disabled features may break workflows and require manual re-enabling.' -ForegroundColor Yellow
     }
 }
 
@@ -96,29 +103,20 @@ function Show-WinimalMenu {
                 if ($edit -and -not (Edit-WinimalSelection $available $checked)) { break }
                 $ids = @($checked.Keys | Where-Object { $checked[$_] })
                 if (-not $ids.Count) { Write-Host 'Nothing selected.'; break }
-                # Preview includes candidates. Consent is obtained separately below.
+                # Include all selected candidates in the review. Only Y authorises this plan.
                 $selection = @(Get-WinimalSelection $Catalogue -Only $ids -RemoveApps -DisableFeatures -Build $Build)
                 $plan = @(Get-WinimalPreview $selection)
                 Show-WinimalPlan $plan
                 if (-not @($plan | Where-Object Pending).Count) { break }
                 do {
-                    $action = Read-Host '[A] Apply  [D] Details  [C] Customise  [B] Back'
+                    $action = Read-Host '[Y] Apply all shown changes  [D] Details  [C] Customise  [Enter] Back'
                     if ($action -eq 'D') { Show-WinimalPlan $plan -Details }
                 } while ($action -eq 'D')
                 if ($action -eq 'C') { $edit = $true; continue }
-                if ($action -ne 'A') { break }
-                $apps = $false
-                $features = $false
-                if (@($plan | Where-Object Status -eq Remove).Count) {
-                    $apps = (Read-Host 'App removal can permanently delete data. Type REMOVE to include it or Enter to skip') -ceq 'REMOVE'
-                }
-                if (@($plan | Where-Object Status -eq 'Check on apply').Count) {
-                    $features = (Read-Host 'Disabling features can break workflows. Type DISABLE to include them or Enter to skip') -ceq 'DISABLE'
-                }
-                $approved = @($plan | Where-Object {
-                    $_.Tweak.Type -eq 'Registry' -or ($_.Tweak.Type -eq 'App' -and $apps) -or ($_.Tweak.Type -eq 'Feature' -and $features)
-                })
-                Invoke-WinimalApply $approved -RemoveApps:$apps -DisableFeatures:$features -Confirm:$false
+                if ($action -ne 'Y') { break }
+                $apps = @($plan | Where-Object Status -eq Remove).Count -gt 0
+                $features = @($plan | Where-Object Status -eq 'Check on apply').Count -gt 0
+                Invoke-WinimalApply $plan -RemoveApps:$apps -DisableFeatures:$features -Confirm:$false
                 break
             }
         } catch { Write-Warning $_.Exception.Message }
