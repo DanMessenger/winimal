@@ -14,6 +14,30 @@ host version, account, selected IDs and observed behaviour. Restore a clean
 snapshot before destructive tests. Never disable active Work Folders or
 printing workflows.
 
+### Evidence for each candidate
+
+Use `-List` to find the manual check. Record one row per ID and environment
+in a local test log. Keep account identifiers and raw audits private.
+
+| ID | Build and edition | Host and scope | Initial state | Readback | Observed effect | Refresh or restart | Recovery result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ShowExtensions | | | | | | | |
+| DisableWindowAnimations | | | | | | | |
+
+For ShowExtensions, repeat with HideFileExt absent, DWORD 1 and DWORD 0.
+Check a known .txt file before and after reopening Explorer. Confirm the
+configured case needs no write. Restore each changed case and check the
+original value type or absence as well as the visible result. Repeat with
+DisableWindowAnimations using a string value and signing out and back in.
+Record an unchanged visual result separately from a failed registry write.
+
+For a mixed preview, check that absent apps and configured settings do
+not contribute to pending counts. Confirm that XPS remains conditional
+until apply. After a mixed run and registry restore, verify that history
+still identifies planned manual recovery. Check actual results in the logs.
+
+### Client checklist
+
 1. Start `.\Winimal.ps1` from a standard 64-bit Windows PowerShell console.
    Confirm the four choices. Choose Customise, clear the list with N, toggle
    two registry settings and return without applying. Confirm no files or

@@ -29,7 +29,7 @@ Import-Module (Join-Path $PSScriptRoot 'Modules/UI/UI.psm1') -Force
 $common = @{WhatIf=[bool]$WhatIfPreference}
 if ($PSBoundParameters.ContainsKey('Confirm')) { $common.Confirm = $PSBoundParameters['Confirm'] }
 if ($Audit) { Show-WinimalAudit (Get-WinimalAudit); return }
-if ($History) { Get-WinimalHistory | Select-Object Date,Status,UserCount,Machine,RunId; return }
+if ($History) { Get-WinimalHistory | Select-Object Date,Status,ManualRecoveryPlanned,UserCount,Machine,RunId; return }
 if ($Compare) {
     $run = Get-WinimalHistory | Where-Object {
         (-not $RunId -or $_.RunId -ceq $RunId) -and
@@ -43,7 +43,7 @@ if (-not $Config) { $Config = Join-Path $PSScriptRoot 'Defaults.psd1' }
 $catalogue = @(Get-WinimalCatalogue -Config $Config)
 if ($List) {
     $catalogue | ForEach-Object { [pscustomobject]$_ } |
-        Select-Object Id,Category,Enabled,Risk,Description,Note | Format-Table -AutoSize -Wrap
+        Format-List Id,Category,Enabled,Risk,Description,Note,KeepIf,Recovery,Restart,MinBuild,Verify
     return
 }
 if ($Restore) { Invoke-WinimalRestore -Catalogue $catalogue -RunId $RunId @common; return }

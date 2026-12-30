@@ -23,7 +23,7 @@ auditing and feature requests. Use 5.1 for current-user app removal.
 2. **Customise** toggles numbered entries for this run. Enter N to clear the
    selection, enter numbers separated by commas, then press Enter to review.
 3. **System audit** shows the current system. Press C to compare a saved run.
-4. **Restore changes** lists pending registry backups by date. Choose an
+4. **Restore registry** lists pending registry backups by date. Choose an
    entry to preview and confirm recovery.
 
 Start with a disposable VM snapshot. This is an aggressive alpha configuration.
@@ -53,6 +53,8 @@ your copy. The menu changes the current selection in memory only.
 | Apps | 10 | Current account only. App data can be permanently lost. CLI opt-in uses `-RemoveApps`. |
 | Features | 2 | XPS printing and Work Folders. Manual recovery only. CLI opt-in uses `-DisableFeatures`. |
 
+The preview groups pending changes by recovery method. Registry restore
+requires a valid backup. App and feature changes need manual recovery.
 The menu asks once for the whole plan. Use Customise to deselect apps or
 features you want to keep before pressing Y. A feature's current state
 is checked only during apply because even DISM inventory can write logs.
@@ -94,7 +96,10 @@ creates journals, removes apps or invokes DISM.
 
 Use `-Only` independently of `-Include` and `-Exclude`. Explicit app or
 feature IDs require the corresponding consent switch. Unknown, duplicate
-and conflicting IDs stop selection. `-List` shows IDs, risk and impact notes.
+and conflicting IDs stop selection. `-List` includes recovery, risk, impact,
+restart advice and a manual check for each ID. An unknown restart means
+the requirement is unverified. MinBuild is an eligibility threshold.
+Use [VM validation](Docs/VALIDATION.md) to confirm the effect on a build.
 
 ## Elevation and recovery
 
@@ -127,6 +132,12 @@ The restore preview checks user records without launching the helper. Machine
 records are validated by the helper during restore. Resolve detected drift before
 retrying. Winimal refuses unexpected ACLs, linked journal paths, unsupported
 types, foreign manifests and incomplete records.
+
+In history, "Registry restored" covers registry values only.
+`ManualRecoveryPlanned` lists recovery options for apps and features in the
+original pending plan. Older runs lack this field's underlying markers.
+Check logs before acting because a planned change may have been skipped
+or interrupted.
 
 Each registry operation flushes and reads back a numbered backup before
 writing. A checksum marker records verified completion. Rollback checks

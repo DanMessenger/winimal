@@ -65,12 +65,18 @@ function Get-WinimalHistory {
         }
         $machine = [IO.File]::Exists("$path\machine.requested") -and -not [IO.File]::Exists("$path\machine.empty")
         $finished = [IO.File]::Exists("$path\restored")
-        $state = if ($finished) { 'Restored' }
+        $state = if ($finished) { 'Registry restored' }
                  elseif ([IO.File]::Exists("$path\cancelled")) { 'Cancelled' }
                  elseif (-not [IO.File]::Exists("$path\complete")) { 'Check interrupted run' }
                  elseif (-not ($count -or $machine)) { 'No registry changes' }
                  else { 'Available' }
+        # These markers describe intent only. A run may stop before either operation.
+        $manual = @(
+            if ([IO.File]::Exists("$path\apps.requested")) { 'Reinstall apps' }
+            if ([IO.File]::Exists("$path\features.requested")) { 'Re-enable features' }
+        )
         [pscustomobject]@{
+            ManualRecoveryPlanned=$manual -join ', '
             RunId=$dir.Name; Date=$dir.CreationTime; Path=$path; Status=$state
             UserCount=$count; Machine=$machine; Available=(-not $finished -and ($count -or $machine))
         }
@@ -112,6 +118,8 @@ function Invoke-WinimalApply {
         Write-Progress -Activity Winimal -Status 'Capturing baseline' -PercentComplete 0
         Save-WinimalSnapshot "$folder\before.json"
         Write-WinimalFile "$folder\selection.json" (ConvertTo-Json -InputObject @($work.Id))
+        if ('App' -in $work.Type) { Write-WinimalFile "$folder\apps.requested" 'App removal' }
+        if ('Feature' -in $work.Type) { Write-WinimalFile "$folder\features.requested" 'Feature disable' }
         $started = $true
         if ($machine.Count) {
             Write-Progress -Activity Winimal -Status 'Machine settings' -PercentComplete 15

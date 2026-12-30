@@ -3,6 +3,38 @@ BeforeAll {
     $catalogue = @(Get-WinimalCatalogue)
 }
 Describe 'One maximum configuration' {
+    It 'provides recovery and verification guidance for every candidate' {
+        $recovery = @{Registry='Registry restore'; App='Manual reinstall'; Feature='Manual re-enable'}
+        foreach ($t in $catalogue) {
+            $t.Recovery | Should -Be $recovery[$t.Type]
+            $t.Verify | Should -Not -BeNullOrEmpty
+            $t.Restart | Should -BeIn @('Unknown','SignOut','ReopenApp','PossibleReboot')
+            if ($t.Type -ne 'Registry') { $t.KeepIf | Should -Not -BeNullOrEmpty }
+        }
+    }
+    It 'shows only pending recovery counts and keep guidance in both previews' {
+        $states = @{ShowExtensions='Change'; ShowHidden='Configured'; RemovePhoneLink='Remove'
+                    RemoveXboxOverlay='Absent or protected'; DisableXps='Check on apply'}
+        $rows = @(foreach ($t in $catalogue) {
+            if ($states.ContainsKey($t.Id)) {
+                [pscustomobject]@{
+                    Tweak=$t; Id=$t.Id; Category=$t.Category; Description=$t.Description; Note=$t.Note
+                    Status=$states[$t.Id]; Pending=$states[$t.Id] -notin 'Configured','Absent or protected'
+                }
+            }
+        })
+        foreach ($details in $false,$true) {
+            $output = (Show-WinimalPlan $rows -Details:$details 6>&1) -join "`n"
+            $output | Should -Match 'Registry restore \| 1 pending'
+            $output | Should -Match 'Manual reinstall \| 1 pending'
+            $output | Should -Match 'Manual re-enable \| 1 pending'
+            $output | Should -Match 'sync phone messages'
+            $output | Should -Match 'print documents to XPS'
+            $output | Should -Match 'permanently delete'
+            $output | Should -Not -Match 'record clips with Game Bar'
+            if ($details) { $output | Should -Match 'Verify manually: Check that Explorer' }
+        }
+    }
     It 'selects all 33 IDs with both permissions and only registry preferences without them' {
         $catalogue.Count | Should -Be 33
         @($catalogue | Where-Object { -not $_.Enabled }).Count | Should -Be 0
@@ -91,6 +123,18 @@ Describe 'Combined workflow' {
         Invoke-WinimalApply $plan -Confirm:$false
         Should -Invoke Invoke-WinimalMachine -ModuleName UI -Times 0 -Exactly
         Should -Invoke Invoke-WinimalRegistryTweak -ModuleName UI -Times 1 -Exactly
+    }
+    It 'keeps planned manual recovery visible after registry restore' {
+        Mock -ModuleName UI Invoke-WinimalApplication {}
+        foreach ($id in 'RemovePhoneLink','DisableXps') {
+            $plan += [pscustomobject]@{Pending=$true; Tweak=($catalogue | Where-Object Id -eq $id); Status='Pending'}
+        }
+        Invoke-WinimalApply $plan -RemoveApps -DisableFeatures -Confirm:$false
+        Invoke-WinimalRestore $catalogue -Confirm:$false
+        $run = Get-WinimalHistory
+        $run.Status | Should -Be 'Registry restored'
+        $run.ManualRecoveryPlanned | Should -Be 'Reinstall apps, Re-enable features'
+        $run.Available | Should -BeFalse
     }
     It 'links the two journals, captures both audits and consumes restore history' {
         Invoke-WinimalApply $plan -Confirm:$false
@@ -256,7 +300,7 @@ Describe 'User apply and automatic restore on a disposable registry key' {
             (Get-WinimalRegistryState $key Example).Value | Should -Be 1
             Invoke-WinimalRestore @($t) -Confirm:$false
             (Get-WinimalRegistryState $key Example).Present | Should -BeFalse
-            (Get-WinimalHistory).Status | Should -Be 'Restored'
+            (Get-WinimalHistory).Status | Should -Be 'Registry restored'
         } finally {
             if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Force }
         }

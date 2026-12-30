@@ -3,7 +3,14 @@ function Show-WinimalPlan {
     if ($Details) {
         foreach ($item in $Plan) {
             Write-Host "  [$($item.Status)] $($item.Description) ($($item.Id))"
-            if ($item.Pending) { Write-Host "    $($item.Note)" -ForegroundColor DarkGray }
+            if ($item.Pending) {
+                $t = $item.Tweak
+                Write-Host "    $($t.Risk) | $($t.Recovery) | $($item.Note)"
+                if ($t.Restart -eq 'SignOut') { Write-Host '    Sign out and back in.' }
+                if ($t.Restart -eq 'ReopenApp') { Write-Host '    Restart affected apps.' }
+                if ($t.Restart -eq 'PossibleReboot') { Write-Host '    Windows may require a restart.' }
+                Write-Host "    Verify manually: $($t.Verify)"
+            }
         }
     } else {
         $Plan | Where-Object Pending | Group-Object Category |
@@ -11,10 +18,14 @@ function Show-WinimalPlan {
             Format-Table -AutoSize | Out-Host
     }
     $pending = @($Plan | Where-Object Pending)
+    foreach ($group in $pending | Group-Object { $_.Tweak.Recovery }) {
+        Write-Host "  $($group.Name) | $($group.Count) pending"
+    }
     Write-Host "Pending $($pending.Count) | Already configured $(@($Plan | Where-Object Status -eq Configured).Count) | Absent or protected $(@($Plan | Where-Object Status -eq 'Absent or protected').Count)"
     foreach ($row in $pending | Where-Object { $_.Tweak.Type -ne 'Registry' }) {
         $action = if ($row.Tweak.Type -eq 'App') { 'Remove' } else { 'Disable if enabled' }
         Write-Host "  $action - $($row.Description)" -ForegroundColor Yellow
+        Write-Host "    Reason to keep: $($row.Tweak.KeepIf)"
     }
     if (@($pending | Where-Object Status -eq Remove).Count) {
         Write-Host 'Removing apps can permanently delete their data.' -ForegroundColor Yellow
@@ -42,6 +53,7 @@ function Select-WinimalHistory {
     for ($i=0; $i -lt $runs.Count; $i++) {
         $r = $runs[$i]
         Write-Host "[$($i+1)] $($r.Date)   Registry records $($r.UserCount + [int]$r.Machine)   $($r.Status)"
+        if ($r.ManualRecoveryPlanned) { Write-Host "    Planned work outside registry restore: $($r.ManualRecoveryPlanned)" }
     }
     $choice = Read-Host 'Run number or Enter to go back'
     if ($choice -match '^[1-9][0-9]*$' -and [int]$choice -le $runs.Count) { $runs[[int]$choice - 1] }
@@ -74,7 +86,7 @@ function Show-WinimalMenu {
     while ($true) {
         Write-Host "`nWinimal 0.3.0  |  Windows 11 build $Build" -ForegroundColor Cyan
         Write-Host '[1] Optimise Windows    [2] Customise'
-        Write-Host '[3] System audit        [4] Restore changes    [0] Exit'
+        Write-Host '[3] System audit        [4] Restore registry    [0] Exit'
         $choice = Read-Host 'Select'
         try {
             if ($choice -eq '0') { return }

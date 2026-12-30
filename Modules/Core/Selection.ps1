@@ -15,23 +15,36 @@ function Get-WinimalCatalogue {
             if ($t.Id -isnot [string] -or $t.Id -notmatch '\A[A-Za-z][A-Za-z0-9]*\z' -or $seen.ContainsKey($t.Id) -or
                 $t.MinBuild -isnot [int] -or $t.MinBuild -lt 22000 -or
                 $t.Risk -notin 'Low','Compatibility','DataLoss' -or -not $t.Description -or -not $t.Note -or
+                $t.Restart -isnot [string] -or $t.Restart -notin 'Unknown','ReopenApp','SignOut','PossibleReboot' -or
                 $t.Name -isnot [string]) { throw "Invalid or duplicate tweak in $($file.Name)." }
+            if ($t.Type -in 'App','Feature' -and ($t.KeepIf -isnot [string] -or [string]::IsNullOrWhiteSpace($t.KeepIf))) {
+                throw "Missing keep guidance for $($t.Id)."
+            }
             $seen[$t.Id] = $true
             $target = "$($t.Type)|$($t.Name)"
             switch ($t.Type) {
                 Registry {
+                    $t.Recovery = 'Registry restore'
                     $target += "|$($t.Path)"
                     Assert-WinimalTarget @{Scope=(Get-WinimalScope $t)} $t
                     if ($t.Path -match 'Defender|WindowsUpdate|Firewall|SecurityCenter|\\Services\\|\\Policies\\' -or
                         $t.Kind -notin 'String','DWord' -or ($t.Kind -eq 'String' -and $t.Value -isnot [string]) -or
                         ($t.Kind -eq 'DWord' -and $t.Value -isnot [int])) { throw "Invalid registry setting $($t.Id)." }
                 }
-                App { if ($t.Name -notin $script:allowedApps) { throw 'Unknown application.' } }
+                App {
+                    if ($t.Name -notin $script:allowedApps) { throw 'Unknown application.' }
+                    $t.Recovery = 'Manual reinstall'
+                    $t.Verify = "Check that $($t.Name) is absent for the current user."
+                }
                 Feature {
+                    $t.Recovery = 'Manual re-enable'
                     if ($t.Id -notin 'DisableXps','DisableWorkFolders' -or
                         $t.Name -ne $script:allowedFeatures[[int]($t.Id -eq 'DisableWorkFolders')]) { throw 'Unknown feature.' }
                 }
                 default { throw "Unknown tweak type $($t.Type)." }
+            }
+            if ($t.Verify -isnot [string] -or [string]::IsNullOrWhiteSpace($t.Verify)) {
+                throw "Missing verification guidance for $($t.Id)."
             }
             if ($targets.ContainsKey($target)) { throw "Duplicate target $target." }
             $targets[$target] = $true
