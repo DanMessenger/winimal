@@ -49,5 +49,26 @@
             Verify='Compare minimise and restore animations after signing back in.'
             MinBuild=22000; Restart='SignOut'
         }
+        @{
+            Id='OpenExplorerThisPC'; Type='Registry'; Risk='Low'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name='LaunchTo'; Value=1; Kind='DWord'
+            Description='Open File Explorer at This PC (experimental)'
+            Note='Experimental. Changes the initial folder. Keep off to retain Home or another start location.'
+            Verify='Open a fresh window with Win+E and check that it starts at This PC.'
+            MinBuild=22000; Restart='Unknown'
+        }
+        @{
+            Id='HideTaskbarSearch'; Type='Registry'; Risk='Low'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'; Name='SearchboxTaskbarMode'; Value=0; Kind='DWord'
+            Description='Hide taskbar search (experimental)'
+            Note='Experimental. Hides the taskbar control only. Keep off if you rely on the search box.'
+            Verify='Check that the search control disappears and Win+S still opens search.'
+            MinBuild=22000; Restart='Unknown'
+        }
+        @{
+            Id='AlignTaskbarLeft'; Type='Registry'; Risk='Low'; Path='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; Name='TaskbarAl'; Value=0; Kind='DWord'
+            Description='Align taskbar icons to the left (experimental)'
+            Note='Experimental layout preference. Keep off to retain centred icons.'
+            Verify='Check the Start button and pinned icons on each display after signing in.'
+            MinBuild=22000; Restart='Unknown'
+        }
     )
 }

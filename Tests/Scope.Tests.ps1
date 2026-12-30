@@ -8,7 +8,7 @@ Describe 'Elevation boundary' {
             (Import-PowerShellDataFile $file.FullName).Tweaks
         }
         $machine = @($items | Where-Object { (Get-WinimalScope $_) -eq 'Machine' })
-        $machine.Id | Sort-Object | Should -Be @('DisableWorkFolders','DisableXps','LongPaths')
+        $machine.Id | Sort-Object | Should -Be @('DisableDirectPlay','DisableNfsClient','DisablePrintToPdf','DisableProjFs','DisableSimpleTcp','DisableTelnet','DisableTftp','DisableTiffFilter','DisableWorkFolders','DisableXps','LongPaths')
         foreach ($item in $items | Where-Object { $_.Type -eq 'Registry' }) {
             InModuleScope Core -Parameters @{entry=$item} {
                 param($entry)

@@ -2,7 +2,7 @@
 
 ## 0.3.0 alpha | Simplification
 
-The shipped Defaults.psd1 selects the full catalogue. Users can copy it
+The shipped Defaults.psd1 selects the original 33 tweaks. Users can copy it
 and comment out changes to keep. The menu supports a one-run selection.
 One Y approves the displayed menu plan. CLI app removal and feature
 disabling still require separate opt-in switches.
@@ -45,33 +45,52 @@ Showing that Windows honours the preference requires a separate check.
 
 ## P1 | 0.5.0 compatibility, selection and audits
 
+### In development
+
+- Compare saved selections with shipped defaults using the copied baseline
+  version. Keep historical default IDs under `Modules/Core/Baselines`.
+  When changing defaults, add a new snapshot and update the shipped
+  baseline together. Preserve older snapshots.
+- Capture host, edition, elevation, phase and uptime. Compare inventory
+  names without command arguments and flag changes in sampling conditions.
+- Report matching VM evidence by ID, build, edition and PowerShell major
+  version. Leave combinations without evidence marked untested.
+- Label workloads and report ranges across repeated standalone samples
+  with a configurable delay before each capture.
+- Block analyzer errors and warnings in runtime code. Keep Pester fixture
+  scope warnings visible while blocking other test diagnostics.
+
+### Remaining work
+
 - Link verified builds and editions to catalogue entries. Distinguish
   untested combinations, unsupported hosts and known policy overrides.
   Replace unknown restart advice only after testing.
-- Compare a saved selection with shipped defaults. Track its baseline
-  version before distinguishing new IDs from deliberate omissions.
-  Keep new IDs off and report consent or host exclusions separately.
-- Record workload context, elevation and host version. Flag schema, build
-  and uptime mismatches. Compare inventory names without command arguments.
+- Validate baseline comparisons across releases and preserve older configs.
 - Measure repeated equivalent workloads and publish ranges before claiming
   performance improvements. Keep snapshots private.
-- Review Pester fixture warnings and gate new actionable analyzer findings.
 
 ## P2 | 0.6.0 catalogue growth
 
-Review advertising, privacy, Explorer, taskbar, gaming, consumer apps,
-cloud integration and Windows AI settings. Prioritise reversible changes
-with clear user benefits. Keep security and servicing protections intact.
+The catalogue now has 135 non-app IDs and the original 10 app IDs.
+The additional 104 registry settings and eight optional features stay
+off until selected individually. Check each preference and restore path
+before considering any new defaults. The 19 manual guides are separate.
+Use the [candidate review](CANDIDATES.md) for other areas. Keep security
+and servicing protections intact.
 
-Evaluate startup items, storage, power, services and tasks individually.
+Read-only inventory views now cover apps, startup items, storage, power,
+automatic services and enabled tasks. Evaluate candidates individually.
 Require evidence of overhead, dependency checks, consent, idempotence and
 recovery tests before adding a mutation. Provisioning stays out of scope.
 
 ## 0.7.0 recovery and 1.0.0 stability
 
-Investigate restoring features only when their previous state was recorded
-and verified. Offer guided app reinstallation with explicit data-loss
-warnings. Require a documented compatibility matrix, tested recovery and
+The read-only recovery guide now covers app reinstallation and feature
+re-enabling. The machine log records the original enabled state and the
+observed result. Automatic recovery still covers the registry only.
+Before automating features, require a protected record of original state,
+completion and current state, plus independent consent and drift checks.
+Require a documented compatibility matrix, tested recovery and
 a stable configuration format for 1.0. Keep the runtime dependency-free.
 
 ## Design references

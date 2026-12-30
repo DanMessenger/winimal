@@ -1,3 +1,58 @@
+function Get-WinimalCompatibility {
+    param([array]$Catalogue,[int]$Build,[string]$Edition,[array]$Results)
+    $major = $PSVersionTable.PSVersion.Major
+    $observations = @{}
+    foreach ($row in $Results) {
+        if ($row.Build -ne $Build -or $row.Edition -ne $Edition -or $row.HostMajor -ne $major) { continue }
+        if ($row.Id -notin $Catalogue.Id -or $observations.ContainsKey($row.Id) -or
+            $row.Outcome -notin 'Verified','NoEffect','PolicyOverride' -or
+            [string]::IsNullOrWhiteSpace($row.Evidence)) {
+            throw "Invalid or duplicate compatibility record for $($row.Id)."
+        }
+        $observations[$row.Id] = $row
+    }
+    foreach ($t in $Catalogue) {
+        $record = $observations[$t.Id]
+        $status = if ($Build -lt $t.MinBuild) { 'Unsupported build' }
+            elseif ($t.Type -eq 'App' -and $PSVersionTable.PSEdition -ne 'Desktop') { 'Requires Windows PowerShell 5.1' }
+            elseif ($record) { $record.Outcome }
+            else { 'Untested' }
+        [pscustomobject]@{
+            Id=$t.Id; Enabled=$t.Enabled; Tier=$t.Tier; Status=$status
+            Build=$Build; Edition=$Edition; HostMajor=$major
+            Evidence=$(if ($record) { $record.Evidence })
+        }
+    }
+}
+
+function Compare-WinimalConfig {
+    param([array]$Catalogue,[array]$Defaults,[int]$Build)
+    $baseline = $Catalogue[0].Baseline
+    $original = $null
+    if ($baseline) {
+        $path = Join-Path $PSScriptRoot "../Core/Baselines/$baseline.psd1"
+        if (Test-Path -LiteralPath $path) {
+            $original = (Import-PowerShellDataFile -LiteralPath $path -ErrorAction Stop).Enabled
+        }
+    }
+    if ($null -eq $original) { Write-Warning 'Unknown baseline. Omitted IDs may include new defaults.' }
+    $shipped = @($Defaults | Where-Object { $_.Enabled } | ForEach-Object { $_.Id })
+    foreach ($t in $Catalogue) {
+        $difference = if ($t.Enabled -and $t.Id -notin $shipped) { 'Added' }
+            elseif ($t.Enabled) { 'Enabled' }
+            elseif ($t.Id -notin $shipped) { 'Off' }
+            elseif ($null -eq $original) { 'Omitted' }
+            elseif ($t.Id -in $original) { 'Excluded' }
+            else { 'New default (off)' }
+        $requirement = if ($Build -lt $t.MinBuild) { "Requires build $($t.MinBuild)" }
+            elseif ($t.Type -eq 'App' -and $PSVersionTable.PSEdition -ne 'Desktop') { 'Requires PowerShell 5.1 and -RemoveApps' }
+            elseif ($t.Type -eq 'App') { '-RemoveApps' }
+            elseif ($t.Type -eq 'Feature') { '-DisableFeatures' }
+            else { '' }
+        [pscustomobject]@{Id=$t.Id; Selection=$difference; Tier=$t.Tier; CliRequirement=$requirement}
+    }
+}
+
 function Show-WinimalPlan {
     param([array]$Plan,[switch]$Details)
     if ($Details) {
@@ -5,7 +60,7 @@ function Show-WinimalPlan {
             Write-Host "  [$($item.Status)] $($item.Description) ($($item.Id))"
             if ($item.Pending) {
                 $t = $item.Tweak
-                Write-Host "    $($t.Risk) | $($t.Recovery) | $($item.Note)"
+                Write-Host "    $($t.Tier) | $($t.Risk) | $($t.Recovery) | $($item.Note)"
                 if ($t.Restart -eq 'SignOut') { Write-Host '    Sign out and back in.' }
                 if ($t.Restart -eq 'ReopenApp') { Write-Host '    Restart affected apps.' }
                 if ($t.Restart -eq 'PossibleReboot') { Write-Host '    Windows may require a restart.' }
@@ -18,6 +73,11 @@ function Show-WinimalPlan {
             Format-Table -AutoSize | Out-Host
     }
     $pending = @($Plan | Where-Object Pending)
+    if (-not $Details) {
+        foreach ($row in $pending | Where-Object { $_.Tweak.Type -eq 'Registry' -and $_.Tweak.Tier -in 'Advanced','Experimental' }) {
+            Write-Host "  $($row.Tweak.Tier) | $($row.Description) | $($row.Note)" -ForegroundColor Yellow
+        }
+    }
     foreach ($group in $pending | Group-Object { $_.Tweak.Recovery }) {
         Write-Host "  $($group.Name) | $($group.Count) pending"
     }
@@ -41,6 +101,14 @@ function Show-WinimalComparison {
     $after = [IO.File]::ReadAllText((Join-Path $Run.Path 'after.json')) | ConvertFrom-Json
     Write-Host "Before and after $($Run.Date) | Instantaneous samples, not a benchmark."
     Compare-WinimalAudit $before $after | Format-Table -AutoSize | Out-Host
+    if ($before.PSObject.Properties['Workload'] -and $after.PSObject.Properties['Workload']) {
+        Write-Host "Reported workload | Before $($before.Workload) | After $($after.Workload)"
+    }
+    if ($before.PSObject.Properties['UptimeSeconds'] -and $after.PSObject.Properties['UptimeSeconds'] -and
+        $null -ne $before.UptimeSeconds -and $null -ne $after.UptimeSeconds) {
+        Write-Host "Uptime in seconds | Before $($before.UptimeSeconds) | After $($after.UptimeSeconds)"
+    }
+    Compare-WinimalInventory $before $after | Format-Table -AutoSize -Wrap | Out-Host
 }
 
 function Select-WinimalHistory {
@@ -65,7 +133,7 @@ function Edit-WinimalSelection {
         for ($i=0; $i -lt $Catalogue.Count; $i++) {
             $t = $Catalogue[$i]
             $mark = if ($Checked[$t.Id]) { 'x' } else { ' ' }
-            Write-Host ('{0,2} [{1}] {2,-14} {3}' -f ($i+1),$mark,$t.Category,$t.Description)
+            Write-Host ('{0,3} [{1}] {2,-12} {3}' -f ($i+1),$mark,$t.Tier,$t.Description)
         }
         $answer = Read-Host 'Toggle numbers separated by commas, N for none, Enter to review or B to go back'
         if ($answer -eq 'B') { return $false }

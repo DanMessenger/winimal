@@ -2,7 +2,13 @@ function Get-WinimalCatalogue {
     param([string]$Config = (Join-Path $PSScriptRoot '../../Defaults.psd1'))
     $Directory = Join-Path $PSScriptRoot '../../Config'
     $data = Import-PowerShellDataFile -LiteralPath $Config -ErrorAction Stop
-    if ($data.Count -ne 1 -or $data.Enabled -isnot [array]) { throw 'Expected an Enabled array of tweak IDs.' }
+    if (@($data.Keys | Where-Object { $_ -notin 'Enabled','Baseline' }).Count -or $data['Enabled'] -isnot [array]) {
+        throw 'Expected an Enabled array of tweak IDs and an optional Baseline version.'
+    }
+    $baseline = $data['Baseline']
+    if ($data.ContainsKey('Baseline') -and ($baseline -isnot [string] -or $baseline -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z')) {
+        throw 'Invalid configuration baseline version.'
+    }
     $enabled = @{}
     foreach ($id in $data.Enabled) {
         if ($id -isnot [string] -or $enabled.ContainsKey($id)) { throw 'Invalid or duplicate configuration ID.' }
@@ -21,6 +27,14 @@ function Get-WinimalCatalogue {
                 throw "Missing keep guidance for $($t.Id)."
             }
             $seen[$t.Id] = $true
+            if (-not $t.ContainsKey('Tier')) {
+                $t.Tier = if ($t.Type -ne 'Registry') { 'Advanced' }
+                    elseif ($t.Id -in 'OpenExplorerThisPC','HideTaskbarSearch','AlignTaskbarLeft') { 'Experimental' }
+                    else { 'Recommended' }
+            }
+            if ($t.Tier -isnot [string] -or $t.Tier -notin 'Recommended','Optional','Advanced','Experimental') {
+                throw "Invalid tier for $($t.Id)."
+            }
             $target = "$($t.Type)|$($t.Name)"
             switch ($t.Type) {
                 Registry {
@@ -38,8 +52,8 @@ function Get-WinimalCatalogue {
                 }
                 Feature {
                     $t.Recovery = 'Manual re-enable'
-                    if ($t.Id -notin 'DisableXps','DisableWorkFolders' -or
-                        $t.Name -ne $script:allowedFeatures[[int]($t.Id -eq 'DisableWorkFolders')]) { throw 'Unknown feature.' }
+                    if (-not $script:allowedFeatures.ContainsKey($t.Id) -or
+                        $t.Name -ne $script:allowedFeatures[$t.Id]) { throw 'Unknown feature.' }
                 }
                 default { throw "Unknown tweak type $($t.Type)." }
             }
@@ -50,6 +64,7 @@ function Get-WinimalCatalogue {
             $targets[$target] = $true
             $t.Category = $file.BaseName
             $t.Enabled = $enabled.ContainsKey($t.Id)
+            $t.Baseline = $baseline
             $t
         }
     }

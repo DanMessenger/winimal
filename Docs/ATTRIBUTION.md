@@ -22,3 +22,11 @@ Microsoft documentation consulted:
 Documented settings and longstanding registry preferences are not the same:
 some user preferences in the catalogue are version-dependent and best effort.
 They require validation against actual Windows 11 builds.
+
+## Additional setting and guide references
+
+- [Windows settings reference](https://learn.microsoft.com/windows/apps/develop/settings/settings-windows-11) covers selected Game Bar and Start preferences.
+- [Windows AI policies](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-windowsai) describes policy scope and build constraints. Winimal leaves these policies untouched.
+- [Recall controls](https://support.microsoft.com/en-us/windows/privacy/privacy-and-control-over-your-recall-experience) and [Click to Do](https://support.microsoft.com/en-us/windows/ai/ai-features/click-to-do-do-more-with-what-s-on-your-screen) inform manual guidance.
+- [Windows indexing](https://support.microsoft.com/en-us/windows/experience/performance-optimization/search-indexing-in-windows) and [Notepad writing features](https://support.microsoft.com/en-us/windows/ai/ai-apps/enhance-your-writing-with-ai-in-notepad) describe controls available on supported versions.
+- Community examples for [Explorer notifications](https://www.elevenforum.com/t/enable-or-disable-sync-provider-notifications-in-file-explorer-in-windows-11.5200/) and [search highlights](https://www.elevenforum.com/t/enable-or-disable-search-highlights-in-windows-11.5735/) provide candidates for VM testing.

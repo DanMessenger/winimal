@@ -3,6 +3,30 @@ BeforeAll {
     $catalogue = @(Get-WinimalCatalogue)
 }
 Describe 'One maximum configuration' {
+    It 'uses only matching evidence and gives build requirements precedence' {
+        $item = @($catalogue | Where-Object Id -eq ShowExtensions)
+        $record = @{Id='ShowExtensions'; Build=26100; Edition='Core'; HostMajor=$PSVersionTable.PSVersion.Major
+                    Outcome='NoEffect'; Evidence='Synthetic observation'}
+        (Get-WinimalCompatibility $item 26100 Core @($record)).Status | Should -Be NoEffect
+        (Get-WinimalCompatibility $item 26100 Professional @($record)).Status | Should -Be Untested
+        (Get-WinimalCompatibility $item 19045 Core @()).Status | Should -Be 'Unsupported build'
+        $record.HostMajor = 99
+        (Get-WinimalCompatibility $item 26100 Core @($record)).Status | Should -Be Untested
+    }
+    It 'distinguishes exclusions from later defaults without changing selection' {
+        $file = Join-Path $TestDrive baseline.psd1
+        "@{Baseline='0.3.0';Enabled=@('ShowHidden')}" | Set-Content $file
+        $custom = @(Get-WinimalCatalogue -Config $file)
+        $future = @{Id='FutureSetting';Type='Registry';Enabled=$false;MinBuild=22000;Tier='Optional'}
+        $shipped = $future.Clone()
+        $shipped.Enabled = $true
+        $rows = @(Compare-WinimalConfig ($custom + $future) ($catalogue + $shipped) 26100)
+        ($rows | Where-Object Id -eq ShowHidden).Selection | Should -Be Enabled
+        ($rows | Where-Object Id -eq DisableXps).Selection | Should -Be Excluded
+        ($rows | Where-Object Id -eq DisableXps).CliRequirement | Should -Be '-DisableFeatures'
+        ($rows | Where-Object Id -eq FutureSetting).Selection | Should -Be 'New default (off)'
+        $future.Enabled | Should -BeFalse
+    }
     It 'provides recovery and verification guidance for every candidate' {
         $recovery = @{Registry='Registry restore'; App='Manual reinstall'; Feature='Manual re-enable'}
         foreach ($t in $catalogue) {
@@ -35,9 +59,11 @@ Describe 'One maximum configuration' {
             if ($details) { $output | Should -Match 'Verify manually: Check that Explorer' }
         }
     }
-    It 'selects all 33 IDs with both permissions and only registry preferences without them' {
-        $catalogue.Count | Should -Be 33
-        @($catalogue | Where-Object { -not $_.Enabled }).Count | Should -Be 0
+    It 'keeps experimental preferences out of the 33 shipped selections' {
+        $optional = @($catalogue | Where-Object { -not $_.Enabled })
+        $optional.Count | Should -Be 112
+        @($optional | Where-Object { $_.Type -eq 'App' -or $_.Tier -eq 'Recommended' }).Count | Should -Be 0
+        @(Get-WinimalSelection $catalogue -Only $optional.Id -DisableFeatures -Build 26100).Count | Should -Be 112
         $all = @(Get-WinimalSelection $catalogue -Build 26100 -RemoveApps -DisableFeatures)
         $all.Count | Should -Be 33
         $base = @(Get-WinimalSelection $catalogue -Build 26100)
@@ -135,6 +161,13 @@ Describe 'Combined workflow' {
         $run.Status | Should -Be 'Registry restored'
         $run.ManualRecoveryPlanned | Should -Be 'Reinstall apps, Re-enable features'
         $run.Available | Should -BeFalse
+        $guide = (Show-WinimalRecoveryGuide $catalogue $run.RunId 6>&1) -join "`n"
+        $guide | Should -Match 'Microsoft.YourPhone'
+        $guide | Should -Match 'Printing-XPSServices-Features'
+        $guide | Should -Not -Match 'WorkFolders-Client|Microsoft.GamingApp'
+        $guide | Should -Not -Match 'Preview registry recovery'
+        Set-Content -LiteralPath "$($run.Path)\selection.json" -Value '["InvalidId"]'
+        { Show-WinimalRecoveryGuide $catalogue $run.RunId } | Should -Throw '*Unrecognised*'
     }
     It 'links the two journals, captures both audits and consumes restore history' {
         Invoke-WinimalApply $plan -Confirm:$false
@@ -191,7 +224,7 @@ Describe 'Combined workflow' {
 Describe 'Elevation protocol' {
     BeforeEach {
         Mock -ModuleName UI Test-WinimalAdmin { $false }
-        Mock -ModuleName UI Start-Process { [pscustomobject]@{ExitCode=79} }
+        Mock -ModuleName UI Start-Process { [pscustomobject]@{ExitCode=1075} }
     }
     It 'reuses an administrator console without asking for UAC again' {
         Mock -ModuleName UI Test-WinimalAdmin { $true }
@@ -220,6 +253,17 @@ Describe 'Elevation protocol' {
             (Test-Path -LiteralPath ($ArgumentList[3].Trim('"')))
         }
     }
+    It 'carries all eleven machine changes without colliding with result flags' {
+        Mock -ModuleName UI Start-Process { [pscustomobject]@{ExitCode=1083} }
+        InModuleScope UI {
+            $ids = @(Get-WinimalCatalogue | Where-Object { (Get-WinimalScope $_) -eq 'Machine' } | ForEach-Object { $_.Id })
+            $result = Invoke-WinimalMachine Apply '20261228-100000-0123456789abcdef0123456789abcdef' $ids -DisableFeatures
+            $result.Changed | Should -Be 11
+            $result.Backup | Should -BeTrue
+            $result.Reboot | Should -BeTrue
+            $result.Failed | Should -BeFalse
+        }
+    }
     It 'rejects unrecognised IDs, malformed run IDs and missing consent before launch' {
         InModuleScope UI {
             $id = '20261228-100000-0123456789abcdef0123456789abcdef'
@@ -245,7 +289,7 @@ Describe 'Menu selection' {
         InModuleScope UI {
             $choices = @{Third=$true}
             $items = @(foreach ($id in 'First','Second','Third') {
-                @{Id=$id;Description=$id;Category='Interface';Type='Registry'}
+                @{Id=$id;Description=$id;Category='Interface';Type='Registry';Tier='Optional'}
             })
             Edit-WinimalSelection $items $choices | Should -BeTrue
             $choices.Keys | Sort-Object | Should -Be @('First','Second')

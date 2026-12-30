@@ -16,6 +16,15 @@ printing workflows.
 
 ### Evidence for each candidate
 
+After a VM run, add a sanitised record to [Compatibility.psd1](Compatibility.psd1)
+using the build, Edition and HostMajor printed by `-Compatibility`. Keep one
+record per combination of those fields and ID. Include the OS revision,
+observed result, refresh step and recovery outcome in Evidence. Mark Verified
+only after confirming the intended effect and recovery path. Use NoEffect
+when the setting is written but has no observed effect, or PolicyOverride
+when a policy has been confirmed as the cause. Leave unresolved combinations
+unlisted. Keep raw logs and personal data out of the catalogue.
+
 Use `-List` to find the manual check. Record one row per ID and environment
 in a local test log. Keep account identifiers and raw audits private.
 

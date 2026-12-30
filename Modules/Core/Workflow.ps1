@@ -11,6 +11,14 @@ function Invoke-WinimalMachine {
             LongPaths { $arguments += '-LongPaths' }
             DisableXps { $arguments += '-DisableXps' }
             DisableWorkFolders { $arguments += '-DisableWorkFolders' }
+            DisableTelnet { $arguments += '-DisableTelnet' }
+            DisableTftp { $arguments += '-DisableTftp' }
+            DisableSimpleTcp { $arguments += '-DisableSimpleTcp' }
+            DisableDirectPlay { $arguments += '-DisableDirectPlay' }
+            DisableProjFs { $arguments += '-DisableProjFs' }
+            DisableNfsClient { $arguments += '-DisableNfsClient' }
+            DisableTiffFilter { $arguments += '-DisableTiffFilter' }
+            DisablePrintToPdf { $arguments += '-DisablePrintToPdf' }
             default { throw 'Unknown machine operation.' }
         }
         if ($id -ne 'LongPaths' -and -not $DisableFeatures) { throw 'Feature consent required.' }
@@ -35,10 +43,10 @@ function Invoke-WinimalMachine {
     }
     $code = $process.ExitCode
     if ($code -eq 32) { throw [OperationCanceledException]::new('Elevation requires the original Windows account.') }
-    if ($code -lt 64 -or $code -gt 95) {
+    if ($code -lt 1024 -or $code -gt 1151 -or ($code -band 15) -gt 11) {
         throw 'Machine helper failed. Check the account, script policy and protected journal before retrying.'
     }
-    [pscustomobject]@{ Changed=($code -band 3); Backup=[bool]($code -band 4); Reboot=[bool]($code -band 8); Failed=[bool]($code -band 16) }
+    [pscustomobject]@{ Changed=($code -band 15); Backup=[bool]($code -band 16); Reboot=[bool]($code -band 32); Failed=[bool]($code -band 64) }
 }
 
 function Get-WinimalHistoryRoot {
@@ -83,15 +91,60 @@ function Get-WinimalHistory {
     }
 }
 
+function Show-WinimalRecoveryGuide {
+    param([array]$Catalogue,[string]$RunId)
+    $run = Get-WinimalHistory | Where-Object { -not $RunId -or $_.RunId -ceq $RunId } |
+        Select-Object -First 1
+    if (-not $run) { throw 'No matching history. Check the account and console type.' }
+    Write-Host "Recovery guide | $($run.RunId) | $($run.Status)"
+    if ($run.Available) {
+        Write-Host "Preview registry recovery with .\Winimal.ps1 -Restore -RunId $($run.RunId) -WhatIf"
+    }
+    if ($run.Status -eq 'Cancelled') { Write-Host 'Cancelled before changes started.'; return }
+    $ctx = New-WinimalContext Rollback
+    $root = Get-WinimalHistoryRoot $ctx
+    $storage = if ($ctx['Protected']) { $ctx } else { @{StateRoot=$root} }
+    $file = Join-Path $run.Path 'selection.json'
+    Assert-WinimalPath $storage $file
+    if (-not [IO.File]::Exists($file)) { Write-Warning 'No saved selection. Review the run logs.'; return }
+    # Only use history to look up known IDs. Never execute or display stored command text.
+    $raw = [IO.File]::ReadAllText($file)
+    if (-not $raw.TrimStart().StartsWith('[')) { throw 'Invalid saved selection.' }
+    # Windows PowerShell emits a JSON array as one pipeline object.
+    # Assign before wrapping so both hosts enumerate the individual IDs.
+    $decoded = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+    $ids = @($decoded)
+    foreach ($id in $ids) {
+        if ($id -isnot [string] -or $id -notin $Catalogue.Id) {
+            throw 'Unrecognised saved selection. Review the original run logs.'
+        }
+    }
+    $manual = @($Catalogue | Where-Object { $_.Id -in $ids -and $_.Type -in 'App','Feature' })
+    if (-not $manual.Count) { Write-Host 'No apps or features in the saved plan.'; return }
+    Write-Warning 'Planned items only. Check run.log for completed changes before taking action.'
+    foreach ($t in $manual) {
+        Write-Host "  $($t.Description) [$($t.Name)]"
+        if ($t.Type -eq 'App') {
+            Write-Host '    If removed, check Microsoft Store Library for this account and reinstall if available.'
+            Write-Host '    Reinstalling may not recover local data. Check your backups.'
+        } else {
+            Write-Host '    Check the protected machine log for an enabled original state and confirmed disable.'
+            Write-Host '    Resolve pending restarts first. If still disabled, review in Administrator Windows PowerShell:'
+            Write-Host "    Enable-WindowsOptionalFeature -Online -FeatureName $($t.Name) -All -NoRestart"
+        }
+    }
+}
+
 function Save-WinimalSnapshot {
-    param([string]$Path)
-    $snapshot = Get-WinimalAudit
+    param([string]$Path,[string]$Phase,[string]$Workload)
+    $snapshot = Get-WinimalAudit -Phase $Phase -Workload $Workload
     Write-WinimalFile $Path ($snapshot | ConvertTo-Json -Depth 8)
 }
 
 function Invoke-WinimalApply {
     [CmdletBinding(SupportsShouldProcess)]
-    param([array]$Plan,[switch]$RemoveApps,[switch]$DisableFeatures)
+    param([array]$Plan,[switch]$RemoveApps,[switch]$DisableFeatures,
+          [ValidateSet('Unspecified','Idle','Typical','Busy')][string]$Workload='Unspecified')
     $work = @($Plan | Where-Object Pending | ForEach-Object { $_.Tweak })
     if (-not $work.Count) { Write-Host 'Nothing to change.'; return }
     $machine = @($work | Where-Object { (Get-WinimalScope $_) -eq 'Machine' })
@@ -116,7 +169,7 @@ function Invoke-WinimalApply {
         Assert-WinimalPath $storage $folder
         Write-Host "Run $($ctx.RunId)"
         Write-Progress -Activity Winimal -Status 'Capturing baseline' -PercentComplete 0
-        Save-WinimalSnapshot "$folder\before.json"
+        Save-WinimalSnapshot "$folder\before.json" BeforeApply $Workload
         Write-WinimalFile "$folder\selection.json" (ConvertTo-Json -InputObject @($work.Id))
         if ('App' -in $work.Type) { Write-WinimalFile "$folder\apps.requested" 'App removal' }
         if ('Feature' -in $work.Type) { Write-WinimalFile "$folder\features.requested" 'Feature disable' }
@@ -148,7 +201,7 @@ function Invoke-WinimalApply {
         try {
             if ($started) {
                 Write-Progress -Activity Winimal -Status 'Capturing final audit' -PercentComplete 95
-                try { Save-WinimalSnapshot "$folder\after.json" }
+                try { Save-WinimalSnapshot "$folder\after.json" AfterApply $Workload }
                 catch { Write-Warning "Could not save final audit. $($_.Exception.Message)" }
             }
         } finally {
